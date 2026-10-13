@@ -1,19 +1,22 @@
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
+
+from ui.styles.tokens import COLORS
 
 
 class SpeechTrendChart(QWidget):
     """
-    A premium, glassmorphic line chart using QPainter to plot speaking speed (WPM)
+    A native line chart using QPainter to plot speaking speed (WPM)
     and Clarity (%) trend lines over recent dictation sessions.
-    Uses smooth anti-aliased paths, color gradients, and glowing data nodes.
+    Uses clear axes and restrained markers.
     """
 
     def __init__(self, labels: list = None, wpm: list = None, clarity: list = None, parent=None):
         super().__init__(parent)
+        self.reduced_motion = False
         self.labels = labels or []
         self.wpm = wpm or []
         self.clarity = clarity or []
@@ -38,6 +41,9 @@ class SpeechTrendChart(QWidget):
         self.update()
 
     def setTrendDataAnimated(self, labels: list, wpm: list, clarity: list):
+        if self.reduced_motion:
+            self.setTrendData(labels, wpm, clarity)
+            return
         self.labels = labels or []
         self._full_wpm = list(wpm or [])
         self._full_clarity = list(clarity or [])
@@ -63,12 +69,12 @@ class SpeechTrendChart(QWidget):
 
         # Draw a beautiful dark acrylic card back panel
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(28, 28, 31, 140))
+        painter.setBrush(QColor(COLORS["surface"]))
         rect_bg = QRectF(0, 0, self.width(), self.height())
         painter.drawRoundedRect(rect_bg, 8, 8)
 
         # Draw a subtle top border line for glassmorphic shine
-        shine_pen = QPen(QColor(255, 255, 255, 12))
+        shine_pen = QPen(QColor(COLORS["border"]))
         shine_pen.setWidth(1)
         painter.setPen(shine_pen)
         painter.drawLine(8, 0, self.width() - 8, 0)
@@ -84,7 +90,7 @@ class SpeechTrendChart(QWidget):
 
         if not self.wpm or len(self.wpm) < 2:
             # Draw elegant Empty State message
-            painter.setPen(QColor("#8E8E93"))
+            painter.setPen(QColor(COLORS["text_secondary"]))
             font = QFont("Segoe UI", 10)
             painter.setFont(font)
             painter.drawText(
@@ -95,7 +101,7 @@ class SpeechTrendChart(QWidget):
             return
 
         # Grid lines (draw 3 horizontal divider lines)
-        grid_pen = QPen(QColor(255, 255, 255, 10))
+        grid_pen = QPen(QColor(COLORS["border"]))
         grid_pen.setStyle(Qt.PenStyle.DashLine)
         painter.setPen(grid_pen)
         for i in range(4):
@@ -132,10 +138,7 @@ class SpeechTrendChart(QWidget):
         area_path.lineTo(wpm_points[-1].x(), padding_top + graph_height)
         area_path.closeSubpath()
 
-        area_gradient = QLinearGradient(0, padding_top, 0, padding_top + graph_height)
-        area_gradient.setColorAt(0.0, QColor(93, 197, 253, 50))  # Light blue glow
-        area_gradient.setColorAt(1.0, QColor(93, 197, 253, 0))
-        painter.fillPath(area_path, QBrush(area_gradient))
+        painter.fillPath(area_path, QBrush(QColor(COLORS["surface_secondary"])))
 
         # WPM Line Path
         line_path = QPainterPath()
@@ -143,7 +146,7 @@ class SpeechTrendChart(QWidget):
         for pt in wpm_points[1:]:
             line_path.lineTo(pt)
 
-        wpm_pen = QPen(QColor("#93C5FD"))
+        wpm_pen = QPen(QColor(COLORS["text_secondary"]))
         wpm_pen.setWidth(2)
         painter.setPen(wpm_pen)
         painter.drawPath(line_path)
@@ -166,7 +169,7 @@ class SpeechTrendChart(QWidget):
         for pt in clarity_points[1:]:
             clarity_line_path.lineTo(pt)
 
-        clarity_pen = QPen(QColor("#86EFAC"))
+        clarity_pen = QPen(QColor(COLORS["accent"]))
         clarity_pen.setWidth(2)
         painter.setPen(clarity_pen)
         painter.drawPath(clarity_line_path)
@@ -177,23 +180,19 @@ class SpeechTrendChart(QWidget):
         for pt in wpm_points:
             # WPM Dot
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(147, 197, 253, 60))  # outer glow
-            painter.drawEllipse(pt, 6.0, 6.0)
-            painter.setBrush(QColor("#93C5FD"))  # solid core
+            painter.setBrush(QColor(COLORS["text_secondary"]))  # solid core
             painter.drawEllipse(pt, 3.0, 3.0)
 
         for pt in clarity_points:
             # Clarity Dot
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(134, 239, 172, 60))  # outer glow
-            painter.drawEllipse(pt, 6.0, 6.0)
-            painter.setBrush(QColor("#86EFAC"))  # solid core
+            painter.setBrush(QColor(COLORS["accent"]))  # solid core
             painter.drawEllipse(pt, 3.0, 3.0)
 
         # ----------------------------------------------------
         # Labels and Axes
         # ----------------------------------------------------
-        painter.setPen(QColor("#8E8E93"))
+        painter.setPen(QColor(COLORS["text_secondary"]))
         font_axis = QFont("Segoe UI", 7)
         painter.setFont(font_axis)
 
@@ -208,7 +207,7 @@ class SpeechTrendChart(QWidget):
             )
 
         # Left WPM Axis values (Draw 0, 90, 180)
-        painter.setPen(QColor("#93C5FD"))
+        painter.setPen(QColor(COLORS["text_secondary"]))
         painter.drawText(
             QRectF(8, padding_top - 6, 28, 12), Qt.AlignmentFlag.AlignRight, f"{max_wpm}"
         )
@@ -222,7 +221,7 @@ class SpeechTrendChart(QWidget):
         )
 
         # Right Clarity Axis values (Draw 100%, 50%, 0%)
-        painter.setPen(QColor("#86EFAC"))
+        painter.setPen(QColor(COLORS["accent"]))
         painter.drawText(
             QRectF(self.width() - 36, padding_top - 6, 28, 12), Qt.AlignmentFlag.AlignLeft, "100%"
         )
@@ -238,19 +237,19 @@ class SpeechTrendChart(QWidget):
         )
 
         # Legend at top
-        painter.setPen(QColor("#E8E8EA"))
+        painter.setPen(QColor(COLORS["text_primary"]))
         font_legend = QFont("Segoe UI", 7, QFont.Weight.Bold)
         painter.setFont(font_legend)
 
         # WPM indicator
-        painter.setBrush(QColor("#93C5FD"))
+        painter.setBrush(QColor(COLORS["text_secondary"]))
         painter.drawEllipse(padding_left + 10, 8, 5, 5)
-        painter.setPen(QColor("#8E8E93"))
+        painter.setPen(QColor(COLORS["text_secondary"]))
         painter.drawText(padding_left + 20, 4, 60, 12, Qt.AlignmentFlag.AlignLeft, "Speed (WPM)")
 
         # Clarity indicator
-        painter.setBrush(QColor("#86EFAC"))
+        painter.setBrush(QColor(COLORS["accent"]))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawEllipse(padding_left + 90, 8, 5, 5)
-        painter.setPen(QColor("#8E8E93"))
+        painter.setPen(QColor(COLORS["text_secondary"]))
         painter.drawText(padding_left + 100, 4, 60, 12, Qt.AlignmentFlag.AlignLeft, "Clarity (%)")

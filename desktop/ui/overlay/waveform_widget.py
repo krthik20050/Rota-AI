@@ -17,7 +17,7 @@ class WaveformWidget(QWidget):
     BAR_W = 3
     BAR_GAP = 4
     MIN_H = 4.0
-    MAX_H = 34.0
+    MAX_H = 18.0
     RISE = 0.42
     FALL = 0.70
 

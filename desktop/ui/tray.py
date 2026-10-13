@@ -8,6 +8,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
+from ui.styles.main_window_qss import ROTA_QSS
+
 
 class RotaTrayIcon(QSystemTrayIcon):
     """System tray icon with Wispr-styled dark context menu."""
@@ -28,35 +30,13 @@ class RotaTrayIcon(QSystemTrayIcon):
         self.menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
         # Wispr warm dark menu — #161618 base, soft corners, generous padding
-        self.menu.setStyleSheet("""
-            QMenu {
-                background-color: #161618;
-                color: #E8E8EA;
-                border: 1px solid rgba(255, 255, 255, 10);
-                border-radius: 12px;
-                padding: 8px 4px;
-                font-family: 'Segoe UI', 'Inter', sans-serif;
-                font-size: 13px;
-            }
-            QMenu::item {
-                padding: 8px 20px;
-                border-radius: 6px;
-                margin: 2px 6px;
-            }
-            QMenu::item:selected {
-                background-color: rgba(255, 255, 255, 8);
-                color: #FFFFFF;
-            }
-            QMenu::separator {
-                height: 1px;
-                background: rgba(255, 255, 255, 6);
-                margin: 6px 14px;
-            }
-        """)
+        self.menu.setStyleSheet(ROTA_QSS)
 
         # Clean text labels — no emojis per UI/UX Pro Max rule
-        self.open_action = QAction("Open Dashboard")
+        self.open_action = QAction("Open Rota")
         self.menu.addAction(self.open_action)
+        self.dictate_action = self.menu.addAction("Start dictation")
+        self.history_action = self.menu.addAction("History")
 
         self.settings_action = QAction("Settings")
         self.menu.addAction(self.settings_action)
@@ -82,7 +62,7 @@ class RotaTrayIcon(QSystemTrayIcon):
         self.setContextMenu(self.menu)
 
     def update_status(self, mode, ai_enabled):
-        mode_text = "Hold to Record" if mode == "hold" else "Toggle Mode"
+        mode_text = "Push to talk" if mode == "hold" else "Hands free"
         self.mode_action.setText(f"Mode: {mode_text}")
         self.ai_action.setChecked(ai_enabled)
         self.ai_action.setText(f"Smart Formatting: {'ON' if ai_enabled else 'OFF'}")
@@ -95,3 +75,7 @@ class RotaTrayIcon(QSystemTrayIcon):
             "ERROR": "Error",
         }
         self.setToolTip(f"Rota: {states.get(state, state)}")
+        self.dictate_action.setText(
+            "Finish dictation" if state == "LISTENING" else "Start dictation"
+        )
+        self.dictate_action.setEnabled(state not in ("PROCESSING", "INJECTING"))

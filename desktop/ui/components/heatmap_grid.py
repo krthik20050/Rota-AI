@@ -8,6 +8,8 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from ui.styles.tokens import COLORS
+
 
 class HeatmapGrid(QWidget):
     """
@@ -20,7 +22,7 @@ class HeatmapGrid(QWidget):
     def __init__(self, daily_counts: dict = None, parent=None):
         super().__init__(parent)
         self.daily_counts = daily_counts or {}
-        self.setMinimumSize(440, 128)
+        self.setMinimumSize(320, 128)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(148)
 
@@ -49,7 +51,7 @@ class HeatmapGrid(QWidget):
         aligned = start_date - timedelta(days=days_back)
 
         # Day labels
-        painter.setPen(QColor("#5A5A60"))
+        painter.setPen(QColor(COLORS["text_tertiary"]))
         f = QFont("Segoe UI", 7)
         painter.setFont(f)
         for idx, name in enumerate(["", "Mon", "", "Wed", "", "Fri", ""]):
@@ -69,7 +71,7 @@ class HeatmapGrid(QWidget):
             if m != last_month:
                 last_month = m
                 x = x_off + col * (cell + gap)
-                painter.setPen(QColor("#5A5A60"))
+                painter.setPen(QColor(COLORS["text_tertiary"]))
                 painter.drawText(
                     QRectF(x, 4, 28, 12),
                     Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -77,13 +79,11 @@ class HeatmapGrid(QWidget):
                 )
 
         # Cells
-        COLORS = [
-            QColor(255, 255, 255, 10),  # 0 — empty
-            QColor(134, 239, 172, 40),  # < 100 words
-            QColor(134, 239, 172, 100),  # < 300 words
-            QColor(134, 239, 172, 175),  # < 700 words
-            QColor(134, 239, 172, 255),  # >= 700 words
-        ]
+        palette = [QColor(COLORS["surface_secondary"])]
+        for alpha in (55, 115, 180, 255):
+            tone = QColor(COLORS["accent"])
+            tone.setAlpha(alpha)
+            palette.append(tone)
         for col in range(COLS):
             for day in range(ROWS):
                 d = aligned + timedelta(weeks=col, days=day)
@@ -96,5 +96,5 @@ class HeatmapGrid(QWidget):
                 x = x_off + col * (cell + gap)
                 y = y_off + day * (cell + gap)
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QBrush(COLORS[ci]))
+                painter.setBrush(QBrush(palette[ci]))
                 painter.drawRoundedRect(x, y, cell, cell, 2, 2)

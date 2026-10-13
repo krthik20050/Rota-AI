@@ -14,8 +14,9 @@ from PySide6.QtWidgets import (
 )
 
 from ui.components.circular_progress import CircularProgress
+from ui.styles.tokens import COLORS
 
-CLR_ACCENT = "#86EFAC"
+CLR_ACCENT = COLORS["accent"]
 
 
 def build_speech_tab(page) -> QScrollArea:
@@ -31,7 +32,7 @@ def build_speech_tab(page) -> QScrollArea:
     scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
     container = QWidget()
-    container.setObjectName("TabContainer")
+    container.setObjectName("PageContent")
     lay = QVBoxLayout(container)
     lay.setContentsMargins(0, 0, 0, 10)
     lay.setSpacing(16)
@@ -82,7 +83,7 @@ def _build_archetype_card(page, lay):
     page.xp_progress_bar.setValue(0)
     page.xp_progress_bar.setTextVisible(False)
     page.xp_progress_bar.setStyleSheet(
-        f"QProgressBar {{ background: rgba(255, 255, 255, 0.1); border: none; border-radius: 3px; }}"
+        f"QProgressBar {{ background: {COLORS['border']}; border: none; border-radius: 3px; }}"
         f"QProgressBar::chunk {{ background: {CLR_ACCENT}; border-radius: 3px; }}"
     )
     badge_lay.addWidget(page.archetype_level_badge, 0, Qt.AlignmentFlag.AlignCenter)
@@ -143,9 +144,9 @@ def _build_rings_card(page, lay):
     rings_lay.addWidget(rings_sub)
     rings_row = QHBoxLayout()
     rings_row.setSpacing(24)
-    page.clarity_ring = CircularProgress("Clarity Score", 0.0, "#86EFAC")
-    page.conciseness_ring = CircularProgress("Conciseness", 0.0, "#93C5FD")
-    page.filler_ring = CircularProgress("Speech Purity", 0.0, "#FCA5A5")
+    page.clarity_ring = CircularProgress("Clarity Score", 0.0, COLORS["accent"])
+    page.conciseness_ring = CircularProgress("Conciseness", 0.0, COLORS["text_secondary"])
+    page.filler_ring = CircularProgress("Speech Purity", 0.0, COLORS["error"])
     rings_row.addWidget(page.clarity_ring)
     rings_row.addWidget(page.conciseness_ring)
     rings_row.addWidget(page.filler_ring)
@@ -179,11 +180,13 @@ def _build_col1(page, coaching_row):
     pe_lbl_row = QHBoxLayout()
     pe_title_lbl = QLabel("Pause Efficiency")
     pe_title_lbl.setObjectName("InsightText")
-    pe_title_lbl.setStyleSheet("font-weight: 600; color: #E8E8EA; background: transparent;")
+    pe_title_lbl.setStyleSheet(
+        f"font-weight: 600; color: {COLORS['text_primary']}; background: transparent;"
+    )
     page.pause_efficiency_val = QLabel("100.0%")
     page.pause_efficiency_val.setObjectName("SuggestionText")
     page.pause_efficiency_val.setStyleSheet(
-        "background: transparent; font-weight: bold; color: #86EFAC;"
+        f"background: transparent; font-weight: bold; color: {COLORS['accent']};"
     )
     pe_lbl_row.addWidget(pe_title_lbl)
     pe_lbl_row.addStretch()
@@ -194,8 +197,8 @@ def _build_col1(page, coaching_row):
     page.pause_efficiency_progress.setValue(100)
     page.pause_efficiency_progress.setTextVisible(False)
     page.pause_efficiency_progress.setStyleSheet(
-        "QProgressBar { background: rgba(255, 255, 255, 0.1); border: none; border-radius: 3px; }"
-        "QProgressBar::chunk { background: #86EFAC; border-radius: 3px; }"
+        f"QProgressBar {{ background: {COLORS['border']}; border: none; border-radius: 3px; }}"
+        f"QProgressBar::chunk {{ background: {COLORS['accent']}; border-radius: 3px; }}"
     )
     pe_lay.addLayout(pe_lbl_row)
     pe_lay.addWidget(page.pause_efficiency_progress)
@@ -203,20 +206,22 @@ def _build_col1(page, coaching_row):
 
     page.cadence_card = QFrame()
     page.cadence_card.setStyleSheet(
-        "background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 6px;"
+        f"background: {COLORS['border']}; border: 1px solid {COLORS['border']}; border-radius: 6px;"
     )
     cadence_lay = QVBoxLayout(page.cadence_card)
     cadence_lay.setSpacing(4)
     cadence_lbl = QLabel("Speaking Cadence")
-    cadence_lbl.setStyleSheet("font-size: 10px; color: #8E8E93; background: transparent;")
+    cadence_lbl.setStyleSheet(
+        f"font-size: 12px; color: {COLORS['text_secondary']}; background: transparent;"
+    )
     cadence_val_lay = QHBoxLayout()
     page.cadence_rating_val = QLabel("Balanced Flow")
     page.cadence_rating_val.setStyleSheet(
-        "font-size: 14px; font-weight: bold; color: #93C5FD; background: transparent;"
+        f"font-size: 14px; font-weight: bold; color: {COLORS['text_secondary']}; background: transparent;"
     )
     page.cadence_variety_val = QLabel("Variety: 0.0")
     page.cadence_variety_val.setStyleSheet(
-        "font-size: 11px; color: #8E8E93; background: transparent;"
+        f"font-size: 12px; color: {COLORS['text_secondary']}; background: transparent;"
     )
     cadence_val_lay.addWidget(page.cadence_rating_val)
     cadence_val_lay.addStretch()
@@ -234,19 +239,19 @@ def _build_col1(page, coaching_row):
     readability_title_lbl = QLabel("Readability Level")
     readability_title_lbl.setObjectName("InsightText")
     readability_title_lbl.setStyleSheet(
-        "font-weight: 600; color: #E8E8EA; background: transparent;"
+        f"font-weight: 600; color: {COLORS['text_primary']}; background: transparent;"
     )
     page.readability_grade_val = QLabel("Standard Conversational")
     page.readability_grade_val.setObjectName("SuggestionText")
     page.readability_grade_val.setStyleSheet(
-        "background: transparent; font-weight: bold; color: #C084FC;"
+        f"background: transparent; font-weight: bold; color: {COLORS['text_secondary']};"
     )
     readability_lbl_row.addWidget(readability_title_lbl)
     readability_lbl_row.addStretch()
     readability_lbl_row.addWidget(page.readability_grade_val)
     page.readability_desc_lbl = QLabel("Highly accessible standard speech structure.")
     page.readability_desc_lbl.setObjectName("Subtitle")
-    page.readability_desc_lbl.setStyleSheet("background: transparent; font-size: 11px;")
+    page.readability_desc_lbl.setStyleSheet("background: transparent; font-size: 12px;")
     page.readability_desc_lbl.setWordWrap(True)
     readability_lay.addLayout(readability_lbl_row)
     readability_lay.addWidget(page.readability_desc_lbl)
@@ -282,11 +287,11 @@ def _build_col2(page, coaching_row):
         lbl_row = QHBoxLayout()
         lbl_name = QLabel(name)
         lbl_name.setStyleSheet(
-            "font-size: 11px; font-weight: bold; color: #E8E8EA; background: transparent;"
+            f"font-size: 12px; font-weight: bold; color: {COLORS['text_primary']}; background: transparent;"
         )
         lbl_val = QLabel("0.0%")
         lbl_val.setStyleSheet(
-            "font-size: 11px; font-weight: bold; color: #8E8E93; background: transparent;"
+            f"font-size: 12px; font-weight: bold; color: {COLORS['text_secondary']}; background: transparent;"
         )
         lbl_row.addWidget(lbl_name)
         lbl_row.addStretch()
@@ -297,7 +302,7 @@ def _build_col2(page, coaching_row):
         p_bar.setValue(0)
         p_bar.setTextVisible(False)
         p_bar.setStyleSheet(
-            "QProgressBar { background: rgba(255, 255, 255, 0.1); border: none; border-radius: 3px; }"
+            f"QProgressBar {{ background: {COLORS['border']}; border: none; border-radius: 3px; }}"
             f"QProgressBar::chunk {{ background: {color_hex}; border-radius: 3px; }}"
         )
         row_l.addLayout(lbl_row)
@@ -305,16 +310,16 @@ def _build_col2(page, coaching_row):
         return w, p_bar, lbl_val
 
     w_conf, page.tone_confident_progress, page.tone_confident_val = make_tone_row(
-        "Confident & Decisive", "#86EFAC"
+        "Confident & Decisive", COLORS["accent"]
     )
     w_thou, page.tone_thoughtful_progress, page.tone_thoughtful_val = make_tone_row(
-        "Thoughtful & Deliberative", "#93C5FD"
+        "Thoughtful & Deliberative", COLORS["text_secondary"]
     )
     w_warm, page.tone_warm_progress, page.tone_warm_val = make_tone_row(
-        "Warm & Collaborative", "#FCA5A5"
+        "Warm & Collaborative", COLORS["error"]
     )
     w_tech, page.tone_technical_progress, page.tone_technical_val = make_tone_row(
-        "Technical & Analytical", "#C084FC"
+        "Technical & Analytical", COLORS["text_secondary"]
     )
     col2_lay.addWidget(w_conf)
     col2_lay.addWidget(w_thou)
@@ -347,8 +352,8 @@ def _build_col3_carousel(page, coaching_row):
     nav_btn_lay.setContentsMargins(0, 0, 0, 0)
     nav_btn_lay.setSpacing(6)
     _nav_btn_style = (
-        "QPushButton { background: rgba(255, 255, 255, 0.08); color: #A0A0A5; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; font-size: 16px; font-weight: bold; }"
-        "QPushButton:hover { background: rgba(255, 255, 255, 0.14); color: #F0F0F2; border-color: rgba(255, 255, 255, 0.2); }"
+        f"QPushButton {{ background: {COLORS['border']}; color: {COLORS['text_secondary']}; border: 1px solid {COLORS['border']}; border-radius: 14px; font-size: 16px; font-weight: bold; }}"
+        f"QPushButton:hover {{ background: {COLORS['surface_secondary']}; color: {COLORS['text_primary']}; border-color: {COLORS['surface_secondary']}; }}"
     )
     page.carousel_prev_btn = QPushButton("‹")
     page.carousel_prev_btn.setFixedSize(28, 28)
@@ -356,7 +361,7 @@ def _build_col3_carousel(page, coaching_row):
     page.carousel_prev_btn.setStyleSheet(_nav_btn_style)
     page.carousel_page_lbl = QLabel("1 / 3")
     page.carousel_page_lbl.setStyleSheet(
-        "font-size: 10px; font-weight: 600; color: #8E8E93; background: transparent;"
+        f"font-size: 12px; font-weight: 600; color: {COLORS['text_secondary']}; background: transparent;"
     )
     page.carousel_page_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
     page.carousel_page_lbl.setFixedWidth(32)
@@ -407,12 +412,14 @@ def _build_indicators_row(page, lay):
     hes_metric = QHBoxLayout()
     page.hesitation_val = QLabel("0.0%")
     page.hesitation_val.setStyleSheet(
-        "font-size: 28px; font-weight: 800; color: #86EFAC; background: transparent;"
+        f"font-size: 28px; font-weight: 800; color: {COLORS['accent']}; background: transparent;"
     )
     hes_desc_block = QVBoxLayout()
     hes_desc_block.setSpacing(2)
     page.hesitation_desc = QLabel("Low hesitation (confident flow)")
-    page.hesitation_desc.setStyleSheet("font-size: 11px; color: #A0A0A5; background: transparent;")
+    page.hesitation_desc.setStyleSheet(
+        f"font-size: 12px; color: {COLORS['text_secondary']}; background: transparent;"
+    )
     page.hesitation_desc.setWordWrap(True)
     hes_desc_block.addWidget(page.hesitation_desc)
     hes_desc_block.addStretch()
@@ -425,8 +432,8 @@ def _build_indicators_row(page, lay):
     page.hesitation_progress.setValue(0)
     page.hesitation_progress.setTextVisible(False)
     page.hesitation_progress.setStyleSheet(
-        "QProgressBar { background: rgba(255, 255, 255, 0.1); border: none; border-radius: 3px; }"
-        "QProgressBar::chunk { background: #86EFAC; border-radius: 3px; }"
+        f"QProgressBar {{ background: {COLORS['border']}; border: none; border-radius: 3px; }}"
+        f"QProgressBar::chunk {{ background: {COLORS['accent']}; border-radius: 3px; }}"
     )
     hes_lay.addWidget(page.hesitation_progress)
     hes_lay.addStretch()
@@ -442,10 +449,14 @@ def _build_indicators_row(page, lay):
     pace_indicator = QHBoxLayout()
     pace_indicator.setSpacing(6)
     page._pacing_zones = {}
-    for zone_name, zone_color in [("Slow", "#93C5FD"), ("Optimal", "#86EFAC"), ("Fast", "#FCA5A5")]:
+    for zone_name, zone_color in [
+        ("Slow", COLORS["text_secondary"]),
+        ("Optimal", COLORS["accent"]),
+        ("Fast", COLORS["error"]),
+    ]:
         zone_frame = QFrame()
         zone_frame.setStyleSheet(
-            "background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px;"
+            f"background: {COLORS['border']}; border: 1px solid {COLORS['border']}; border-radius: 8px;"
         )
         zone_ly = QVBoxLayout(zone_frame)
         zone_ly.setContentsMargins(10, 10, 10, 10)
@@ -453,11 +464,13 @@ def _build_indicators_row(page, lay):
         zone_lbl = QLabel(zone_name)
         zone_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         zone_lbl.setStyleSheet(
-            "font-size: 11px; font-weight: 700; color: #5A5A60; background: transparent;"
+            f"font-size: 12px; font-weight: 700; color: {COLORS['text_tertiary']}; background: transparent;"
         )
         zone_dot = QLabel("●")
         zone_dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        zone_dot.setStyleSheet("font-size: 18px; color: #3A3A40; background: transparent;")
+        zone_dot.setStyleSheet(
+            f"font-size: 18px; color: {COLORS['text_tertiary']}; background: transparent;"
+        )
         zone_ly.addWidget(zone_dot)
         zone_ly.addWidget(zone_lbl)
         page._pacing_zones[zone_name] = {
@@ -469,7 +482,9 @@ def _build_indicators_row(page, lay):
         pace_indicator.addWidget(zone_frame, 1)
     pace_lay.addLayout(pace_indicator)
     page.pacing_desc = QLabel("Record more sessions to classify your pace.")
-    page.pacing_desc.setStyleSheet("font-size: 11px; color: #8E8E93; background: transparent;")
+    page.pacing_desc.setStyleSheet(
+        f"font-size: 12px; color: {COLORS['text_secondary']}; background: transparent;"
+    )
     page.pacing_desc.setWordWrap(True)
     pace_lay.addWidget(page.pacing_desc)
     pace_lay.addStretch()
@@ -485,16 +500,18 @@ def _build_indicators_row(page, lay):
     hedge_metric = QHBoxLayout()
     page.hedging_val = QLabel("0.0%")
     page.hedging_val.setStyleSheet(
-        "font-size: 28px; font-weight: 800; color: #C084FC; background: transparent;"
+        f"font-size: 28px; font-weight: 800; color: {COLORS['text_secondary']}; background: transparent;"
     )
     hedge_detail = QVBoxLayout()
     hedge_detail.setSpacing(2)
     page.hedging_desc = QLabel("No weak language detected yet.")
-    page.hedging_desc.setStyleSheet("font-size: 11px; color: #A0A0A5; background: transparent;")
+    page.hedging_desc.setStyleSheet(
+        f"font-size: 12px; color: {COLORS['text_secondary']}; background: transparent;"
+    )
     page.hedging_desc.setWordWrap(True)
     page.hedging_count_lbl = QLabel("0 hedge words found")
     page.hedging_count_lbl.setStyleSheet(
-        "font-size: 10px; color: #8E8E93; background: transparent;"
+        f"font-size: 12px; color: {COLORS['text_secondary']}; background: transparent;"
     )
     hedge_detail.addWidget(page.hedging_desc)
     hedge_detail.addWidget(page.hedging_count_lbl)
@@ -524,7 +541,7 @@ def _build_crutch_panel(page, lay):
 
     page.crutch_warning_card = QFrame()
     page.crutch_warning_card.setStyleSheet(
-        "background: rgba(134, 239, 172, 0.1); border: 1px solid rgba(134, 239, 172, 0.3); border-radius: 6px;"
+        f"background: {COLORS['surface_active']}; border: 1px solid {COLORS['surface_active']}; border-radius: 6px;"
     )
     cw_badge_lay = QHBoxLayout(page.crutch_warning_card)
     cw_badge_lay.setContentsMargins(8, 4, 8, 4)
@@ -535,7 +552,7 @@ def _build_crutch_panel(page, lay):
     cw_title_lbl = QLabel("Verbal Purity High")
     cw_title_lbl.setObjectName("cw_title")
     cw_title_lbl.setStyleSheet(
-        "font-size: 10px; font-weight: bold; color: #86EFAC; background: transparent;"
+        f"font-size: 12px; font-weight: bold; color: {COLORS['accent']}; background: transparent;"
     )
     cw_badge_lay.addWidget(cw_icon)
     cw_badge_lay.addWidget(cw_title_lbl)
@@ -544,7 +561,9 @@ def _build_crutch_panel(page, lay):
 
     page.cw_desc_lbl = QLabel("Excellent! No major filler or crutch words detected.")
     page.cw_desc_lbl.setObjectName("InsightText")
-    page.cw_desc_lbl.setStyleSheet("font-size: 12px; color: #A0A0A5; background: transparent;")
+    page.cw_desc_lbl.setStyleSheet(
+        f"font-size: 12px; color: {COLORS['text_secondary']}; background: transparent;"
+    )
     page.cw_desc_lbl.setWordWrap(True)
     cp_lay.addWidget(page.cw_desc_lbl)
 

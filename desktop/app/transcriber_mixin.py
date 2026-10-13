@@ -14,7 +14,13 @@ class TranscriberMixin:
     """Transcriber async-load and readiness status helpers for RotaApp."""
 
     def _update_readiness_status(self):
-        backend = getattr(self.hotkey_handler, "backend", None) or "ready"
+        self.main_window.set_recording_enabled(
+            self.transcriber is not None and not self._transcriber_loading,
+            "The speech model is loading."
+            if self._transcriber_loading
+            else "Load a working speech model in Settings.",
+        )
+        backend = getattr(self.hotkey_handler, "backend", None)
         hotkey = str(self.config.get("hotkey") or "hotkey").upper()
         if self._transcriber_loading:
             self.main_window.update_hotkey_status(
@@ -25,7 +31,11 @@ class TranscriberMixin:
                 "Speech model unavailable — check Settings > Model"
             )
         else:
-            self.main_window.update_hotkey_status(f"{hotkey} ready ({backend})")
+            self.main_window.update_hotkey_status(
+                f"{hotkey} ready ({backend})"
+                if backend
+                else "Speech model ready. Shortcut unavailable — check Settings."
+            )
 
     def _friendly_transcriber_error(self, error_message: str) -> str:
         msg = error_message.lower()

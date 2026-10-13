@@ -297,7 +297,7 @@ class ProcessingPipelineMixin:
                 self._clear_processor_refs(correlation_id)
                 return
 
-            # --- INJECT FIRST — minimise perceived latency ---
+            # Expand snippets before preserving the completed transcript.
             expanded = self.snippets.expand(cleaned)
             inject_text = expanded if expanded is not None else cleaned
 
@@ -338,24 +338,44 @@ class ProcessingPipelineMixin:
                 if len(parts) > 1 and parts[1]:
                     cursor_split_tail = parts[1]
 
+            # Persist before injection so any target/clipboard failure is recoverable.
+            transcript_saved = False
+            try:
+                self.history.add_entry(raw, cleaned, is_prompt)
+                transcript_saved = True
+                self.main_window.refresh_history(highlight_latest=True)
+            except Exception:
+                logger.warning("history_add_entry_failed", exc_info=True)
+                if not transcript_saved:
+                    self.main_window.show_unsaved_transcript(cleaned or raw)
             log_event("injection_start", correlation_id=correlation_id)
             injection_start = time.perf_counter()
             field_info = session.field_info if session else None
             try:
-                success, msg = self.injector.inject(
-                    inject_text,
-                    correlation_id=correlation_id,
-                    field_info=field_info,
-                    use_paste_shortcut=True,
-                )
+                if correlation_id == getattr(self, "_practice_session_id", None):
+                    dialog = getattr(self, "_onboarding_dlg", None)
+                    if dialog is not None and dialog.isVisible():
+                        dialog.receive_practice_result(inject_text)
+                        success, msg = True, "Inserted into practice field"
+                    else:
+                        success, msg = False, "Practice closed; saved to history"
+                    self._practice_session_id = None
+                elif correlation_id == getattr(self, "_hub_session_id", None):
+                    self.main_window.home_page.practice_field.insertPlainText(inject_text)
+                    self._hub_session_id = None
+                    success, msg = True, "Inserted into Rota"
+                else:
+                    success, msg = self.injector.inject(
+                        inject_text,
+                        correlation_id=correlation_id,
+                        field_info=field_info,
+                        use_paste_shortcut=True,
+                    )
             finally:
-                # Defer clipboard restore to keep the UI responsive — the
-                # injector's time.sleep(restore_delay) (up to 800ms for long
-                # text) runs on the next Qt event loop tick, not blocking.
-                # Scheduled in finally so it always runs, even if inject()
-                # raises an unexpected exception.
+                # Allow the target to consume the clipboard before restoring it.
+                # The restore callback itself must not sleep on the UI thread.
                 if hasattr(self.injector, "restore_clipboard"):
-                    QTimer.singleShot(0, self.injector.restore_clipboard)
+                    QTimer.singleShot(800, self.injector.restore_clipboard)
             # If there's text after cursor, store it for optional paste
             if cursor_split_tail:
                 # Store remaining text so Ctrl+V after injection pastes it
@@ -410,7 +430,7 @@ class ProcessingPipelineMixin:
                             ai_ms=ai_seconds * 1000.0,
                             injection_ms=injection_seconds * 1000.0,
                             backend=backend_used,
-                            success=True,
+                            success=success,
                         )
                     )
             except Exception:
@@ -418,27 +438,30 @@ class ProcessingPipelineMixin:
 
             # Signal success to UI immediately after injection
             self._sessions.pop(correlation_id, None)
-            self.overlay.show_success("Long text injected" if _is_long_injection else "Sent")
-            self._set_state(RecordingState.SUCCESS, "processing finished", correlation_id)
+            if success:
+                self.overlay.show_success("Inserted")
+            else:
+                self.overlay.show_error(
+                    "Saved · open Hub" if transcript_saved else "Copy words in Hub"
+                )
+            self._set_state(
+                RecordingState.SUCCESS if success else RecordingState.IDLE,
+                "inserted"
+                if success
+                else "saved for recovery"
+                if transcript_saved
+                else "unsaved recovery",
+                correlation_id,
+            )
+            if not transcript_saved:
+                self.main_window.show_unsaved_transcript(cleaned or raw)
             QTimer.singleShot(
                 450,
                 lambda: self._return_to_idle_if_state(
                     RecordingState.SUCCESS, "ready", correlation_id
                 ),
             )
-            self.overlay.set_state(PillState.DONE)
             self._clear_processor_refs(correlation_id)
-
-            # --- Save history immediately on main thread so UI refresh is instant ---
-            try:
-                self.history.add_entry(raw, cleaned, is_prompt)
-            except Exception:
-                logger.warning("history_add_entry_failed", exc_info=True)
-            # Refresh history immediately — no background thread delay
-            try:
-                self.main_window.refresh_history(highlight_latest=True)
-            except Exception:
-                logger.warning("history_refresh_failed", exc_info=True)
 
             # --- Defer analytics to background thread (compute-heavy work off main thread) ---
             _recording_seconds = self._last_recording_seconds
@@ -535,7 +558,9 @@ class ProcessingPipelineMixin:
                     except Exception:
                         pass
 
-                QTimer.singleShot(0, _ui_updates)
+                bridge = getattr(self, "hotkey_bridge", None)
+                if bridge is not None:
+                    bridge.ui_callback.emit(_ui_updates)
 
             threading.Thread(target=_run_analytics, daemon=True).start()
         except Exception as _exc:
@@ -549,7 +574,6 @@ class ProcessingPipelineMixin:
                 lambda: self._set_state(
                     RecordingState.IDLE, f"processing finished error: {_err_msg}", correlation_id
                 ),
-                lambda: self.overlay.set_state(PillState.IDLE),
                 lambda: self._clear_processor_refs(correlation_id),
                 lambda: self._refresh_debug_window(),
                 lambda: self.show_toast(
@@ -648,6 +672,12 @@ class ProcessingPipelineMixin:
             return
         self._processing_timeout_timer.stop()
         session = self._sessions.get(correlation_id)
+        dialog = getattr(self, "_onboarding_dlg", None)
+        if dialog is not None and correlation_id == getattr(self, "_practice_session_id", None):
+            dialog.receive_practice_error(
+                "Couldn't transcribe that. Check the microphone and try again."
+            )
+            self._practice_session_id = None
         if session:
             session.mark_failed()
 
@@ -695,11 +725,16 @@ class ProcessingPipelineMixin:
             }
             self._refresh_debug_window()
             # Quick overlay flash, no error dialog
-            self.overlay.show_success("No speech detected")
+            self.overlay.show_error("Could not transcribe · Hub")
+            self.show_toast(
+                user_message
+                or "Could not transcribe. Open Hub to check your microphone and model.",
+                warning=True,
+            )
             self._sessions.pop(correlation_id, None)
             self._clear_processor_refs(correlation_id)
             self._set_state(RecordingState.IDLE, f"muted_recovery_{failure_code}", correlation_id)
-            QTimer.singleShot(500, lambda: self.overlay.set_state(PillState.IDLE))
+
             return
 
         # Critical failure — show muted toast, no error dialog
@@ -712,6 +747,7 @@ class ProcessingPipelineMixin:
             error=err_msg,
             traceback=traceback_text,
         )
+        self.overlay.show_error("Could not transcribe · Hub")
         self._set_error_state("processing thread error", correlation_id)
         self._last_session_id = correlation_id
         self._latest_timings = {

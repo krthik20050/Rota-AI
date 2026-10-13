@@ -50,7 +50,9 @@ class DictionaryPage(QWidget):
         title_row.addStretch()
         lay.addLayout(title_row)
 
-        subtitle = QLabel("Words Rota will always recognize correctly (names, tech terms, places).")
+        subtitle = QLabel(
+            "Help Rota recognize names, technical terms, and places. Results may still need review."
+        )
         subtitle.setObjectName("Subtitle")
         lay.addWidget(subtitle)
 
@@ -59,22 +61,24 @@ class DictionaryPage(QWidget):
         inputs_row = QHBoxLayout()
         inputs_row.setSpacing(8)
 
-        self._sort_btn = QPushButton("⬇ Newest")
+        self._sort_btn = QPushButton("Newest")
         self._sort_btn.setObjectName("SortToggleBtn")
         self._sort_btn.setFixedHeight(34)
         self._sort_btn.setFixedWidth(90)
         self._sort_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._sort_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._sort_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._sort_btn.clicked.connect(self._toggle_sort)
         inputs_row.addWidget(self._sort_btn)
 
         self._dict_search_input = QLineEdit()
         self._dict_search_input.setObjectName("DictSearchInput")
+        self._dict_search_input.setAccessibleName("Search dictionary")
         self._dict_search_input.setPlaceholderText("Search dictionary...")
         self._dict_search_input.textChanged.connect(self._dict_refresh)
         inputs_row.addWidget(self._dict_search_input, 1)
         self._dict_input = QLineEdit()
         self._dict_input.setObjectName("DictInput")
+        self._dict_input.setAccessibleName("Word or phrase to add")
         self._dict_input.setPlaceholderText("Add a word or phrase...")
         self._dict_input.returnPressed.connect(self._dict_add_word)
         inputs_row.addWidget(self._dict_input, 1)
@@ -89,13 +93,6 @@ class DictionaryPage(QWidget):
         self._suggestion_panel = QFrame()
         self._suggestion_panel.setObjectName("PhoneticSuggestionPanel")
         self._suggestion_panel.setVisible(False)
-        self._suggestion_panel.setStyleSheet(
-            "QFrame#PhoneticSuggestionPanel {"
-            "  background: rgba(134, 239, 172, 0.08);"
-            "  border: 1px solid rgba(134, 239, 172, 0.2);"
-            "  border-radius: 8px; padding: 10px;"
-            "}"
-        )
         suggestion_lay = QHBoxLayout(self._suggestion_panel)
         suggestion_lay.setContentsMargins(12, 8, 12, 8)
         suggestion_lay.setSpacing(8)
@@ -104,29 +101,15 @@ class DictionaryPage(QWidget):
         suggestion_lay.addWidget(self._suggestion_icon)
         self._suggestion_text = QLabel("")
         self._suggestion_text.setWordWrap(True)
-        self._suggestion_text.setStyleSheet(
-            "color: #86EFAC; font-size: 12px; background: transparent;"
-        )
         suggestion_lay.addWidget(self._suggestion_text, 1)
         self._suggestion_add_btn = QPushButton("Add to Dictionary")
         self._suggestion_add_btn.setObjectName("SuggestionAddBtn")
-        self._suggestion_add_btn.setStyleSheet(
-            "QPushButton {"
-            "  background: rgba(134, 239, 172, 0.15);"
-            "  color: #86EFAC; border: 1px solid rgba(134, 239, 172, 0.3);"
-            "  border-radius: 6px; padding: 6px 14px; font-size: 11px;"
-            "}"
-            "QPushButton:hover { background: rgba(134, 239, 172, 0.25); }"
-        )
         self._suggestion_add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._suggestion_add_btn.setVisible(False)
         suggestion_lay.addWidget(self._suggestion_add_btn)
-        self._suggestion_dismiss_btn = QPushButton("✕")
-        self._suggestion_dismiss_btn.setFixedSize(20, 20)
-        self._suggestion_dismiss_btn.setStyleSheet(
-            "QPushButton { background: transparent; color: #5A5A60; border: none; font-size: 12px; }"
-            "QPushButton:hover { color: #F87171; }"
-        )
+        self._suggestion_dismiss_btn = QPushButton("Remove")
+        self._suggestion_dismiss_btn.setMinimumSize(30, 30)
+        self._suggestion_dismiss_btn.setAccessibleName("Dismiss spelling suggestion")
         self._suggestion_dismiss_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._suggestion_dismiss_btn.clicked.connect(
             lambda: self._suggestion_panel.setVisible(False)
@@ -141,7 +124,7 @@ class DictionaryPage(QWidget):
         self._dict_container = QWidget()
         self._dict_container.setObjectName("DictContainer")
         self._dict_container.setStyleSheet("background: transparent;")
-        self._dict_container.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._dict_container.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._dict_layout = QVBoxLayout(self._dict_container)
         self._dict_layout.setContentsMargins(0, 0, 0, 0)
         self._dict_layout.setSpacing(8)
@@ -178,17 +161,18 @@ class DictionaryPage(QWidget):
     def _create_word_chip(self, word):
         chip = QFrame()
         chip.setObjectName("WordChip")
-        chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        chip.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         lay = QHBoxLayout(chip)
         lay.setContentsMargins(10, 5, 10, 5)
         lay.setSpacing(6)
         lbl = QLabel(word)
         lbl.setObjectName("WordChipLabel")
         lay.addWidget(lbl)
-        del_btn = QPushButton("✕")
+        del_btn = QPushButton("Remove")
         del_btn.setObjectName("WordChipDeleteBtn")
-        del_btn.setFixedSize(14, 14)
-        del_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        del_btn.setFixedSize(72, 32)
+        del_btn.setAccessibleName(f"Remove dictionary word {word}")
+        del_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         del_btn.setToolTip(f"Remove '{word}'")
         del_btn.clicked.connect(lambda _, w=word: self._dict_remove_word(w))
@@ -198,7 +182,7 @@ class DictionaryPage(QWidget):
     def _toggle_sort(self):
         """Toggle between newest-first and oldest-first ordering."""
         self._sort_newest = not self._sort_newest
-        self._sort_btn.setText("⬇ Newest" if self._sort_newest else "⬆ Oldest")
+        self._sort_btn.setText("Newest" if self._sort_newest else "Oldest")
         self._dict_refresh()
 
     def _on_reflow_tick(self) -> None:
@@ -233,6 +217,7 @@ class DictionaryPage(QWidget):
             item = self._dict_layout.takeAt(0)
             w = item.widget()
             if w:
+                w.hide()
                 w.deleteLater()
         if not filtered_words:
             empty = QLabel(
@@ -251,6 +236,7 @@ class DictionaryPage(QWidget):
         for start in range(0, len(filtered_words), per_row):
             row_words = filtered_words[start : start + per_row]
             row_widget = QWidget()
+            row_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             row_widget.setStyleSheet("background: transparent;")
             row_layout = QHBoxLayout(row_widget)
             row_layout.setContentsMargins(0, 0, 0, 0)
@@ -261,6 +247,7 @@ class DictionaryPage(QWidget):
                 chip.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
                 row_layout.addWidget(chip, 1)
             self._dict_layout.addWidget(row_widget)
+        self._dict_layout.addStretch(1)
 
     def resizeEvent(self, event) -> None:
         """Reflow word chips when the page width changes (wrap, not clip)."""

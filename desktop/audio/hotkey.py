@@ -186,12 +186,14 @@ class HotkeyHandler:
         start_callback=None,
         stop_callback=None,
         error_callback=None,
+        cancel_callback=None,
     ):
         self.hotkey = (hotkey or "tab").lower()
         self._hotkey_mods, self._hotkey_main = self._parse_hotkey_str(self.hotkey)
         self.mode = mode
         self.start_callback = start_callback
         self.stop_callback = stop_callback
+        self.cancel_callback = cancel_callback
         self.error_callback = error_callback
 
         self.backend = None
@@ -379,6 +381,11 @@ class HotkeyHandler:
 
     def _on_pynput_press(self, key):
         try:
+            if self._pynput_key_to_name(key) in {"esc", "escape"}:
+                self.reset_recording()
+                if self.cancel_callback:
+                    self.cancel_callback()
+                return
             self._update_held_mod_press(key)
             if not self._hotkey_main and self._hotkey_mods:
                 # Modifier-only hotkey (e.g. "ctrl+shift")
@@ -429,6 +436,11 @@ class HotkeyHandler:
 
     def _on_keyboard_press(self, event):
         try:
+            if str(getattr(event, "name", "")).lower() in {"esc", "escape"}:
+                self.reset_recording()
+                if self.cancel_callback:
+                    self.cancel_callback()
+                return
             if self._matches_keyboard_event(event):
                 self._handle_press()
         except Exception as exc:
@@ -515,6 +527,14 @@ class HotkeyHandler:
         with self._lock:
             self._is_key_pressed = False
             self._is_recording = False
+            self._press_time = None
+            self._started_this_press = False
+
+    def reset_recording(self):
+        """Align the listener with a cancelled or completed application session."""
+        with self._lock:
+            self._is_recording = False
+            self._is_key_pressed = False
             self._press_time = None
             self._started_this_press = False
 

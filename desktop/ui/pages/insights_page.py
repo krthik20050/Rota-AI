@@ -16,13 +16,14 @@ from PySide6.QtWidgets import (
 from ui.pages._insights_helpers import _FastInfoLabel, build_drill_slide
 from ui.pages._insights_updater import update_advanced_coaching as _do_advanced_coaching
 from ui.pages._insights_updater import update_from_dashboard as _do_update
+from ui.styles.tokens import COLORS
 
-CLR_ACCENT = "#86EFAC"
-CLR_BORDER = "rgba(255, 255, 255, 0.05)"
-CLR_CARD = "#191E1C"
-CLR_TEXT_PRIMARY = "#F0F0F2"
-CLR_TEXT_SECONDARY = "#A0A0A5"
-CLR_TEXT_MUTED = "#5A5A60"
+CLR_ACCENT = COLORS["accent"]
+CLR_BORDER = COLORS["border"]
+CLR_CARD = COLORS["surface"]
+CLR_TEXT_PRIMARY = COLORS["text_primary"]
+CLR_TEXT_SECONDARY = COLORS["text_secondary"]
+CLR_TEXT_MUTED = COLORS["text_tertiary"]
 
 
 class InsightsPage(QWidget):
@@ -55,7 +56,7 @@ class InsightsPage(QWidget):
         header_text.setSpacing(2)
         title = QLabel("Insights")
         title.setObjectName("PageTitle")
-        subtitle = QLabel("Unlock the secrets of your voice performance")
+        subtitle = QLabel("Review your dictation activity and speech patterns.")
         subtitle.setObjectName("Subtitle")
         header_text.addWidget(title)
         header_text.addWidget(subtitle)
@@ -192,6 +193,23 @@ class InsightsPage(QWidget):
 
     def animate_entry(self):
         self._insights_anim_timer.stop()
+        reduced = bool(self.config.get("reduced_motion", False)) if self.config else False
+        if hasattr(self, "_insights_speedometer"):
+            self._insights_speedometer.reduced_motion = reduced
+        if hasattr(self, "trend_chart"):
+            self.trend_chart.reduced_motion = reduced
+        if reduced:
+            self._insights_anim_start = time.monotonic() - self._insights_anim_duration
+            self._insights_tick()
+            if hasattr(self, "_insights_speedometer"):
+                self._insights_speedometer.set_value_animated(getattr(self, "_last_today_words", 0))
+            if hasattr(self, "trend_chart"):
+                self.trend_chart.setTrendData(
+                    getattr(self, "_trend_labels", []),
+                    getattr(self, "_trend_wpm", []),
+                    getattr(self, "_trend_clarity", []),
+                )
+            return
         if hasattr(self, "total_words_card"):
             self.total_words_card.value_label.setText("0")
         if hasattr(self, "wpm_card"):

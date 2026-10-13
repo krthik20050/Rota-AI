@@ -171,6 +171,11 @@ def get_focused_field_info() -> dict[str, Any]:
             user32.GetClassNameW(focused_hwnd, class_buf, 256)
             class_name = class_buf.value.lower()
             result["focused_class"] = class_name
+            # ES_PASSWORD identifies protected classic Win32 edit controls.
+            # Renderer-hosted secure fields still need native platform testing.
+            if class_name == "edit" or class_name.startswith("richedit"):
+                style = user32.GetWindowLongW(focused_hwnd, -16)
+                result["is_secure"] = bool(style & 0x20)
 
             # Only mark as NOT a text field if we positively identify a non-text class
             if class_name and any(

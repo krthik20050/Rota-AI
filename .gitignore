@@ -158,3 +158,6 @@ dict
 # Python project config
 desktop/pyproject.toml
 dist-desktop-fix/
+.test-artifacts/
+
+dist-redesign/

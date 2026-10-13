@@ -6,7 +6,7 @@ builds the widgets, attaches them to `dlg`, and adds them to `parent`.
 
 import threading
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -21,7 +21,24 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.styles.tokens import COLORS
 from ui.widgets.combo_boxes import NonScrollComboBox, SmartComboBox
+
+
+class _SettingsCompletion(QObject):
+    """Deliver worker results to the widget's GUI thread."""
+
+    completed = Signal(object)
+
+    def __init__(self, parent, callback):
+        super().__init__(parent)
+        self._callback = callback
+        self.completed.connect(self._deliver)
+
+    @Slot(object)
+    def _deliver(self, result):
+        self._callback(result)
+        self.deleteLater()
 
 
 def build_recording_section(dlg, parent):
@@ -161,7 +178,9 @@ def _test_gemini_key(key: str) -> tuple[bool, str]:
 
 def build_api_keys_section(dlg, parent):
     """API Keys section: Gemini + Groq + Test buttons."""
-    dlg._add_section(parent, "API Keys", "Your cloud credentials: stored locally, never shared")
+    dlg._add_section(
+        parent, "API Keys", "Keys are stored locally and sent to the selected provider when used."
+    )
 
     key_form = QFormLayout()
     key_form.setSpacing(16)
@@ -256,25 +275,24 @@ def _test_api_key_thread(dlg, provider: str):
     status_lbl.setObjectName("FieldHint")
     status_lbl.setVisible(True)
 
+    def _done(result):
+        ok, msg = result
+        btn.setEnabled(True)
+        btn.setText("Test")
+        status_lbl.setText(msg)
+        status_lbl.setStyleSheet(f"color: {COLORS['success'] if ok else COLORS['error']};")
+        status_lbl.setVisible(True)
+
+    completion = _SettingsCompletion(dlg, _done)
+
     def _run():
-        from PySide6.QtCore import QTimer
+        result = _test_gemini_key(key) if provider == "gemini" else _test_groq_key(key)
+        try:
+            completion.completed.emit(result)
+        except RuntimeError:
+            pass  # Settings closed while the request was in flight.
 
-        if provider == "gemini":
-            ok, msg = _test_gemini_key(key)
-        else:
-            ok, msg = _test_groq_key(key)
-
-        def _done():
-            btn.setEnabled(True)
-            btn.setText("Test")
-            status_lbl.setText(msg)
-            status_lbl.setStyleSheet("color: #4ADE80;" if ok else "color: #F87171;")
-            status_lbl.setVisible(True)
-
-        QTimer.singleShot(0, _done)
-
-    t = threading.Thread(target=_run, daemon=True)
-    t.start()
+    threading.Thread(target=_run, daemon=True).start()
 
 
 def build_formatting_section(dlg, parent):
@@ -341,20 +359,40 @@ def build_shortcuts_section(dlg, parent):
     shortcuts_form = QFormLayout()
     shortcuts_form.setSpacing(12)
 
-    shortcuts = [
-        ("F9", "Start/Stop recording"),
-        ("Ctrl+Shift+R", "Force restart recording"),
-        ("Escape", "Cancel current recording"),
-        ("Ctrl+C", "Copy selected text"),
-    ]
-    for key, desc in shortcuts:
-        key_label = QLabel(
-            f"<span style='background:#222226; padding:4px 10px; border-radius:4px; color:#F0F0F2;'>{key}</span>"
-        )
-        desc_label = QLabel(desc)
-        shortcuts_form.addRow(key_label, desc_label)
+    dlg.activation_shortcut_label = QLabel(_hotkey_display_name(dlg.config.get("hotkey", "f9")))
+    shortcuts_form.addRow(dlg.activation_shortcut_label, QLabel("Configured dictation shortcut"))
+    shortcuts_form.addRow(QLabel("Escape"), QLabel("Cancel the current recording"))
+    shortcuts_form.addRow(QLabel("Ctrl+C"), QLabel("Copy selected text in a text field"))
 
     dlg._add_form_section(parent, shortcuts_form)
+
+
+def build_system_section(dlg, parent):
+    """Actionable diagnostics without claiming permission or device readiness."""
+    dlg._add_section(
+        parent,
+        "Input & permissions",
+        "Check your microphone and practice dictation using the setup assistant.",
+    )
+    form = QFormLayout()
+    form.setSpacing(16)
+    import sys
+
+    platform_hint = (
+        "macOS requires Microphone permission for input and Accessibility permission for other-app insertion."
+        if sys.platform == "darwin"
+        else "Microphone access is checked by a real input test. Text insertion is checked separately in the target app."
+    )
+    status = QLabel(platform_hint)
+    status.setWordWrap(True)
+    status.setObjectName("FieldDesc")
+    form.addRow(status)
+    test = QPushButton("Check microphone & permissions")
+    test.setAccessibleName("Open microphone and permission setup")
+    test.setToolTip("Save the selected microphone and open its input test")
+    test.clicked.connect(dlg._request_setup)
+    form.addRow(test)
+    dlg._add_form_section(parent, form)
 
 
 def build_text_formatting_section(dlg, parent):
@@ -424,6 +462,38 @@ def build_audio_section(dlg, parent):
     audio_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
     audio_form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
 
+    dlg.microphone_device_combo = NonScrollComboBox()
+    dlg.microphone_device_combo.add_option("System default microphone", "", recommended=True)
+    dlg.microphone_device_combo.setAccessibleName("Dictation microphone")
+    audio_form.addRow(
+        dlg._field_label(
+            "Microphone",
+            "Used for recording and microphone tests. System default follows your operating system's input choice.",
+        ),
+        dlg.microphone_device_combo,
+    )
+    dlg.microphone_device_status = QLabel("Input devices have not been checked.")
+    dlg.microphone_device_status.setObjectName("FieldHint")
+    dlg.microphone_device_status.setWordWrap(True)
+    audio_form.addRow(dlg.microphone_device_status)
+    dlg.microphone_refresh_btn = QPushButton("Refresh input devices")
+    dlg.microphone_refresh_btn.clicked.connect(lambda: _refresh_microphones(dlg))
+    audio_form.addRow(dlg.microphone_refresh_btn)
+    if hasattr(dlg, "setup_requested"):
+        microphone_test = QPushButton("Test selected microphone")
+        microphone_test.setToolTip("Save the selected microphone and open its input test")
+        microphone_test.clicked.connect(dlg._request_setup)
+        audio_form.addRow(microphone_test)
+    saved_microphone = dlg.config.get("microphone_device", "")
+    if isinstance(saved_microphone, str) and saved_microphone:
+        dlg.microphone_device_combo.add_option(
+            f"{saved_microphone} (checking connection)", saved_microphone
+        )
+        dlg.microphone_device_combo.setCurrentIndex(
+            dlg.microphone_device_combo.findData(saved_microphone)
+        )
+    _refresh_microphones(dlg)
+
     dlg.denoise_check = QCheckBox("Enable noise suppression")
     audio_form.addRow(
         dlg._field_label(
@@ -434,6 +504,72 @@ def build_audio_section(dlg, parent):
     )
 
     dlg._add_form_section(parent, audio_form)
+
+
+def _refresh_microphones(dlg):
+    """Enumerate input devices off the GUI thread; retain disconnected choices."""
+    selected = dlg.microphone_device_combo.currentData()
+    selected = selected if isinstance(selected, str) else ""
+    dlg.microphone_refresh_btn.setEnabled(False)
+    dlg.microphone_device_status.setText("Checking input devices…")
+
+    def apply(result):
+        names, error = result
+        # Loading configuration may have changed the selection while discovery ran.
+        wanted = dlg.microphone_device_combo.currentData()
+        if wanted is None:
+            wanted = selected
+        dlg.microphone_device_combo.clear()
+        dlg.microphone_device_combo.add_option("System default microphone", "", recommended=True)
+        for name in names:
+            dlg.microphone_device_combo.add_option(name, name)
+        missing = bool(wanted and wanted not in names)
+        if missing:
+            dlg.microphone_device_combo.add_option(f"{wanted} (not connected)", wanted)
+        index = dlg.microphone_device_combo.findData(wanted)
+        dlg.microphone_device_combo.setCurrentIndex(max(0, index))
+        dlg.microphone_device_status.setText(
+            error
+            or (
+                "Saved microphone is not connected. Choose another input or reconnect it before recording."
+                if missing
+                else f"{len(names)} input devices found. Input quality still needs a microphone test."
+            )
+        )
+        dlg.microphone_refresh_btn.setEnabled(True)
+
+    completion = _SettingsCompletion(dlg, apply)
+
+    def enumerate_devices():
+        try:
+            from audio.recorder import _get_sd
+
+            sd = _get_sd()
+            if sd is None:
+                result = (
+                    [],
+                    "Audio device discovery is not ready. Wait a moment and refresh, or check your audio driver.",
+                )
+            else:
+                names = sorted(
+                    {
+                        str(item["name"])
+                        for item in sd.query_devices()
+                        if item.get("max_input_channels", 0) > 0
+                    }
+                )
+                result = (names, "")
+        except Exception:
+            result = (
+                [],
+                "Could not list input devices. System default is still available; check your audio device and refresh.",
+            )
+        try:
+            completion.completed.emit(result)
+        except RuntimeError:
+            pass  # Settings was closed before discovery finished.
+
+    threading.Thread(target=enumerate_devices, daemon=True, name="rota-device-list").start()
 
 
 def build_per_app_section(dlg, parent):
@@ -447,9 +583,6 @@ def build_per_app_section(dlg, parent):
 
     dlg.per_app_list = QFrame()
     dlg.per_app_list.setObjectName("PerAppList")
-    dlg.per_app_list.setStyleSheet(
-        "QFrame#PerAppList { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.05); border-radius: 8px; }"
-    )
     dlg.per_app_layout = QVBoxLayout(dlg.per_app_list)
     dlg.per_app_layout.setContentsMargins(12, 12, 12, 12)
     dlg.per_app_layout.setSpacing(8)
@@ -457,7 +590,7 @@ def build_per_app_section(dlg, parent):
         dlg._field_label(
             "App Overrides",
             "Override writing mode and AI provider for specific apps. "
-            "Say 'scratch that' in a terminal and it will use raw mode automatically.",
+            "Overrides apply when Rota detects the foreground application.",
         ),
         dlg.per_app_list,
     )
@@ -528,7 +661,7 @@ def build_appearance_section(dlg, parent):
 
     dlg.font_size_spin = QSpinBox()
     dlg.font_size_spin.setRange(8, 36)
-    dlg.font_size_spin.setValue(13)
+    dlg.font_size_spin.setValue(14)
     dlg.font_size_spin.setSuffix(" px")
     dlg.font_size_spin.valueChanged.connect(dlg._update_font_preview)
     font_form.addRow(
@@ -570,10 +703,23 @@ def build_appearance_section(dlg, parent):
     dlg.history_days_combo.add_option("Last 30 days", 30)
     dlg.history_days_combo.add_option("All time", 0)
     font_form.addRow(
-        dlg._field_label("History Shown", "How many days of history to display on the Home page."),
+        dlg._field_label("History Shown", "How many days of saved dictation to show in History."),
         dlg.history_days_combo,
     )
 
+    dlg.reduced_motion_check = QCheckBox("Reduce interface motion")
+    font_form.addRow(
+        dlg._field_label(
+            "Motion", "Show final values without decorative count or chart animations."
+        ),
+        dlg.reduced_motion_check,
+    )
+    dlg.show_rota_bar_check = QCheckBox("Show the floating Rota Bar")
+    dlg.show_rota_bar_check.setChecked(True)
+    font_form.addRow(
+        dlg._field_label("Rota Bar", "Keep recording status visible outside the Hub."),
+        dlg.show_rota_bar_check,
+    )
     dlg._add_form_section(parent, font_form)
 
 
@@ -603,28 +749,34 @@ def _start_settings_hotkey_capture(dlg):
     dlg.hotkey_status.setObjectName("StatusOk")
     dlg.hotkey_status.setVisible(True)
 
+    def _done(result):
+        hotkey, error = result
+        if error:
+            dlg.hotkey_status.setText(f"Error: {error}")
+            dlg.hotkey_status.setObjectName("StatusError")
+        elif hotkey:
+            dlg.config.set("hotkey", hotkey)
+            dlg.hotkey_display.setText(_hotkey_display_name(hotkey))
+            dlg.hotkey_status.setText(f"Hotkey set to: {_hotkey_display_name(hotkey)}")
+            dlg.hotkey_status.setObjectName("StatusOk")
+        else:
+            dlg.hotkey_status.setText("Cancelled.")
+            dlg.hotkey_status.setObjectName("FieldHint")
+        dlg.hotkey_record_btn.setEnabled(True)
+        dlg.hotkey_record_btn.setText("Record New Hotkey")
+
+    completion = _SettingsCompletion(dlg, _done)
+
     def _capture():
         try:
             from plat import get_hotkey_handler
 
-            HotkeyHandlerClass = get_hotkey_handler()
-            result = HotkeyHandlerClass.capture_hotkey(timeout=8.0)
-            if result:
-                dlg.config.set("hotkey", result)
-                from ui.pages._settings_sections import _hotkey_display_name
+            result = (get_hotkey_handler().capture_hotkey(timeout=8.0), "")
+        except Exception as exc:
+            result = (None, str(exc))
+        try:
+            completion.completed.emit(result)
+        except RuntimeError:
+            pass  # Settings closed while waiting for a key.
 
-                dlg.hotkey_display.setText(_hotkey_display_name(result))
-                dlg.hotkey_status.setText(f"Hotkey set to: {_hotkey_display_name(result)}")
-                dlg.hotkey_status.setObjectName("StatusOk")
-            else:
-                dlg.hotkey_status.setText("Cancelled.")
-                dlg.hotkey_status.setObjectName("FieldHint")
-        except Exception as e:
-            dlg.hotkey_status.setText(f"Error: {e}")
-            dlg.hotkey_status.setObjectName("StatusError")
-        finally:
-            dlg.hotkey_record_btn.setEnabled(True)
-            dlg.hotkey_record_btn.setText(" Record New Hotkey")
-
-    t = threading.Thread(target=_capture, daemon=True)
-    t.start()
+    threading.Thread(target=_capture, daemon=True).start()

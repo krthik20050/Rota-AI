@@ -6,6 +6,7 @@ import uuid
 
 import structlog
 from PySide6.QtCore import Slot
+from PySide6.QtWidgets import QApplication
 
 from app.logging_config import log_event
 from app.signal_bridges import RecordingState
@@ -84,7 +85,22 @@ class HotkeyMixin:
         if not self._recording_enabled:
             self.show_toast("F9 unavailable until startup checks pass — wait a moment")
             return
-        self._dispatch_pipeline_action("start")
+        focused = QApplication.focusWidget()
+        dialog = getattr(self, "_onboarding_dlg", None)
+        if dialog is not None and dialog.isActiveWindow() and focused is dialog._practice_input:
+            dialog._practice_active = True
+            self._start_practice()
+        elif (
+            self.main_window.isActiveWindow()
+            and focused is self.main_window.home_page.practice_field
+        ):
+            self._handle_manual_start()
+        else:
+            self._dispatch_pipeline_action("start")
+        if self.state == RecordingState.IDLE:
+            handler = getattr(self, "hotkey_handler", None)
+            if handler is not None and hasattr(handler, "reset_recording"):
+                handler.reset_recording()
 
     @Slot()
     def _handle_hotkey_stop(self):
@@ -95,29 +111,36 @@ class HotkeyMixin:
 
     @Slot()
     def _cancel_recording(self):
-        if self.state != RecordingState.LISTENING:
+        if self.state not in (RecordingState.LISTENING, RecordingState.PROCESSING):
             return
-        session = self._active_session
+        session_id = self._processing_session_id
+        session = self._active_session or self._sessions.get(session_id)
         if session is None:
             return
         log_event("recording_cancel", correlation_id=session.id)
-        try:
-            self.recorder.stop(session)
-        except Exception:
-            pass
+        if self.recorder.is_recording:
+            try:
+                self.recorder.stop(session)
+            except Exception:
+                logger.warning("cancel_recorder_stop_failed", exc_info=True)
         try:
             self.audio_controller.resume_or_unmute()
         except Exception:
-            pass
-        if self._processor_thread is not None and self._processor_thread.isRunning():
-            self._cancel_processor_thread(session, "user_cancel")
-        self._sessions.pop(session.id, None)
-        self._active_session = None
+            logger.warning("cancel_audio_resume_failed", exc_info=True)
         self._duration_timer.stop()
         self._processing_timeout_timer.stop()
+        # Invalidate queued results before waiting for the worker to stop.
         self._processing_session_id = None
-        self._processor_thread = None
-        self.overlay.set_state(PillState.IDLE)
+        session.state = "CANCELLED"
+        stopped = self._cancel_processor_thread(session, "user_cancel")
+        self._sessions.pop(session.id, None)
+        self._active_session = None
+        if stopped:
+            self._cleanup_processor_thread()
+        else:
+            # Keep the running thread owned; a new recording must remain blocked.
+            self.show_toast("Processing is still stopping — wait a moment", warning=True)
+        self.overlay.show_success("Cancelled")
         self._set_state(RecordingState.IDLE, "user_cancel", session.id)
 
     def _setup_tray_connections(self):
@@ -178,7 +201,19 @@ class HotkeyMixin:
         session = RecordingSession(id=str(uuid.uuid4()))
         try:
             log_event("recording_start", correlation_id=session.id)
-            field_info = get_focused_field_info()
+            internal_target = getattr(self, "_dictation_target", None)
+            field_info = (
+                {"is_text_field": True, "exe_name": "Rota", "internal": True}
+                if internal_target is not None
+                else get_focused_field_info()
+            )
+            if field_info.get("is_secure"):
+                self.overlay.show_error("Permission needed")
+                self.show_toast(
+                    "Rota won't dictate into a protected field. Select another text field.",
+                    warning=True,
+                )
+                return
             session.field_info = field_info
             fc = field_info.get("focused_class", "") or "unknown"
             logger.debug(
@@ -188,7 +223,11 @@ class HotkeyMixin:
                 focused_class=fc,
             )
             try:
-                session.field_text = get_field_text()
+                session.field_text = (
+                    internal_target.toPlainText()
+                    if internal_target is not None
+                    else get_field_text()
+                )
                 if session.field_text:
                     logger.debug("field_text_captured", char_count=len(session.field_text))
                     self.auto_improvement.analyze_field_for_corrections(session.field_text)
@@ -233,6 +272,7 @@ class HotkeyMixin:
             self._last_session_id = session.id
             self._start_time = session.start_time
             self._set_state(RecordingState.LISTENING, "hotkey start", session.id)
+            self.overlay.set_hands_free(self.config.get("hotkey_mode", "toggle") != "hold")
             self.overlay.set_state(PillState.RECORDING)
             self.overlay.show_overlay()
             self._duration_timer.start(1000)
@@ -249,5 +289,7 @@ class HotkeyMixin:
                 self.recorder.stop(session)
             except Exception:
                 pass
-            self.overlay.set_state(PillState.IDLE)
-            self.show_toast(self._friendly_start_error_message(exc), warning=True)
+            message = self._friendly_start_error_message(exc)
+            self.overlay.show_error("Microphone unavailable")
+            self.main_window.set_error_details(message)
+            self.show_toast(message, warning=True)

@@ -1,12 +1,12 @@
 """
 Rota AI — Snippets Page (rebuilt)
 =================================
-Wispr-Flow-style two-panel manager: a filterable card list on the left and a
+Native two-panel manager: a filterable card list on the left and a
 single focused editor on the right.
 
 Design rules kept from the codebase:
 - PySide6 widgets, page-local QSS keyed on objectName
-- Accent #86EFAC on dark surfaces, matching Insights/Home
+- Shared warm neutral tokens, matching the desktop shell
 - No full-list rebuilds on small state changes: toggles and renames update
   the affected row in place; the list rebuilds only when the *set* of visible
   rows changes (filter change, add, delete)
@@ -35,20 +35,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.styles.tokens import COLORS
+
 logger = structlog.get_logger(__name__)
 
-# ── Design tokens (match the rest of the app) ────────────────────────────────
-ACCENT = "#86EFAC"
-ACCENT_DIM = "rgba(134, 239, 172, 0.12)"
-ACCENT_LINE = "rgba(134, 239, 172, 0.4)"
-SURFACE = "#151A18"
-SURFACE_ALT = "#191E1C"
-BORDER = "rgba(255, 255, 255, 0.06)"
-TEXT_PRIMARY = "#F0F0F2"
-TEXT_SECONDARY = "#A0A0A5"
-TEXT_MUTED = "#5A5A60"
-DANGER = "#F87171"
-WARNING = "#FBBF24"
+ACCENT = COLORS["accent"]
+ACCENT_DIM = COLORS["surface_active"]
+ACCENT_LINE = COLORS["border_strong"]
+SURFACE = COLORS["surface"]
+SURFACE_ALT = COLORS["surface_hover"]
+BORDER = COLORS["border"]
+TEXT_PRIMARY = COLORS["text_primary"]
+TEXT_SECONDARY = COLORS["text_secondary"]
+TEXT_MUTED = COLORS["text_tertiary"]
+DANGER = COLORS["error"]
+WARNING = COLORS["warning"]
 
 MAX_TRIGGER = 60
 MAX_EXPANSION = 4000
@@ -73,7 +74,7 @@ QFrame#SnpCard {{
     border-radius: 10px;
 }}
 QFrame#SnpCard:hover {{
-    border: 1px solid rgba(134, 239, 172, 0.35);
+    border: 1px solid {COLORS["surface_active"]};
     background: {SURFACE_ALT};
 }}
 QFrame#SnpCardSelected {{
@@ -88,7 +89,7 @@ QFrame#SnpEditorCard {{
 }}
 QLabel#PageTitle {{
     color: {TEXT_PRIMARY};
-    font-size: 22px;
+    font-size: 26px;
     font-weight: 700;
     background: transparent;
 }}
@@ -99,7 +100,7 @@ QLabel#Subtitle {{
 }}
 QLabel#SectionTitle {{
     color: {TEXT_SECONDARY};
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.8px;
     background: transparent;
@@ -112,59 +113,59 @@ QLabel#CardTrigger {{
 }}
 QLabel#CardPreview {{
     color: {TEXT_MUTED};
-    font-size: 11px;
+    font-size: 12px;
     background: transparent;
 }}
 QLabel#CardDisabled {{ color: {TEXT_MUTED}; }}
 QPushButton#Chip {{
-    background: rgba(255, 255, 255, 0.04);
+    background: {COLORS["surface_secondary"]};
     color: {TEXT_SECONDARY};
     border: 1px solid {BORDER};
     border-radius: 12px;
     padding: 4px 12px;
-    font-size: 11px;
+    font-size: 12px;
 }}
-QPushButton#Chip:hover {{ background: rgba(255, 255, 255, 0.08); }}
+QPushButton#Chip:hover {{ background: {COLORS["surface_secondary"]}; }}
 QPushButton#ChipOn {{
     background: {ACCENT_DIM};
     color: {ACCENT};
     border: 1px solid {ACCENT_LINE};
     border-radius: 12px;
     padding: 4px 12px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
 }}
-QPushButton#ChipOn:hover {{ background: rgba(134, 239, 172, 0.2); }}
+QPushButton#ChipOn:hover {{ background: {COLORS["surface_active"]}; }}
 QLineEdit#SnpSearch {{
-    background: rgba(255, 255, 255, 0.04);
+    background: {COLORS["surface_secondary"]};
     border: 1px solid {BORDER};
     border-radius: 8px;
     color: {TEXT_PRIMARY};
     padding: 6px 10px;
     font-size: 12px;
 }}
-QLineEdit#SnpSearch:focus {{ border: 1px solid rgba(134, 239, 172, 0.45); }}
+QLineEdit#SnpSearch:focus {{ border: 1px solid {COLORS["surface_active"]}; }}
 QLineEdit#SnpField {{
-    background: rgba(255, 255, 255, 0.04);
+    background: {COLORS["surface_secondary"]};
     border: 1px solid {BORDER};
     border-radius: 8px;
     color: {TEXT_PRIMARY};
     padding: 8px 10px;
     font-size: 13px;
 }}
-QLineEdit#SnpField:focus {{ border: 1px solid rgba(134, 239, 172, 0.45); }}
+QLineEdit#SnpField:focus {{ border: 1px solid {COLORS["surface_active"]}; }}
 QTextEdit#SnpExpansion {{
-    background: rgba(255, 255, 255, 0.04);
+    background: {COLORS["surface_secondary"]};
     border: 1px solid {BORDER};
     border-radius: 8px;
     color: {TEXT_PRIMARY};
     padding: 8px 10px;
     font-size: 12px;
-    selection-background-color: rgba(134, 239, 172, 0.3);
+    selection-background-color: {COLORS["surface_active"]};
 }}
-QTextEdit#SnpExpansion:focus {{ border: 1px solid rgba(134, 239, 172, 0.45); }}
+QTextEdit#SnpExpansion:focus {{ border: 1px solid {COLORS["surface_active"]}; }}
 QLabel#PreviewBox {{
-    background: rgba(255, 255, 255, 0.03);
+    background: {COLORS["surface_secondary"]};
     border: 1px solid {BORDER};
     border-radius: 8px;
     color: {TEXT_SECONDARY};
@@ -172,44 +173,44 @@ QLabel#PreviewBox {{
 }}
 QPushButton#Primary {{
     background: {ACCENT};
-    color: #0B0F0D;
+    color: {COLORS["surface"]};
     border: none;
     border-radius: 8px;
     padding: 8px 18px;
     font-size: 12px;
     font-weight: 700;
 }}
-QPushButton#Primary:hover {{ background: #A5F5BE; }}
+QPushButton#Primary:hover {{ background: {COLORS["accent_hover"]}; }}
 QPushButton#Primary:disabled {{
-    background: rgba(134, 239, 172, 0.25);
-    color: rgba(11, 15, 13, 0.55);
+    background: {COLORS["surface_active"]};
+    color: {COLORS["text_tertiary"]};
 }}
 QPushButton#Ghost {{
-    background: rgba(255, 255, 255, 0.04);
+    background: {COLORS["surface_secondary"]};
     color: {TEXT_SECONDARY};
     border: 1px solid {BORDER};
     border-radius: 8px;
     padding: 8px 14px;
     font-size: 12px;
 }}
-QPushButton#Ghost:hover {{ background: rgba(255, 255, 255, 0.08); color: {TEXT_PRIMARY}; }}
+QPushButton#Ghost:hover {{ background: {COLORS["surface_secondary"]}; color: {TEXT_PRIMARY}; }}
 QPushButton#DangerGhost {{
     background: transparent;
     color: {DANGER};
-    border: 1px solid rgba(248, 113, 113, 0.35);
+    border: 1px solid {COLORS["error"]};
     border-radius: 8px;
     padding: 8px 14px;
     font-size: 12px;
     font-weight: 600;
 }}
-QPushButton#DangerGhost:hover {{ background: rgba(248, 113, 113, 0.12); }}
+QPushButton#DangerGhost:hover {{ background: {COLORS["error"]}; }}
 QPushButton#VarBtn {{
-    background: rgba(255, 255, 255, 0.05);
+    background: {COLORS["surface_secondary"]};
     color: {TEXT_SECONDARY};
     border: 1px solid {BORDER};
     border-radius: 6px;
     padding: 3px 8px;
-    font-size: 10px;
+    font-size: 12px;
     font-family: Consolas, monospace;
 }}
 QPushButton#VarBtn:hover {{
@@ -220,24 +221,24 @@ QPushButton#VarBtn:hover {{
 QPushButton#Toggle {{
     border: none;
     border-radius: 9px;
-    color: #0B0F0D;
-    font-size: 9px;
+    color: {COLORS["surface"]};
+    font-size: 12px;
     font-weight: 800;
-    background: rgba(255, 255, 255, 0.10);
+    background: {COLORS["surface_secondary"]};
     color: {TEXT_MUTED};
 }}
-QPushButton#ToggleOn {{ background: {ACCENT}; color: #0B0F0D; }}
+QPushButton#ToggleOn {{ background: {ACCENT}; color: {COLORS["surface"]}; }}
 QLabel#Badge {{
-    background: rgba(255, 255, 255, 0.05);
+    background: {COLORS["surface_secondary"]};
     color: {TEXT_MUTED};
     border-radius: 6px;
     padding: 1px 6px;
-    font-size: 9px;
+    font-size: 12px;
     font-weight: 700;
 }}
 QLabel#EmptyIcon {{ font-size: 34px; background: transparent; }}
 QLabel#EmptyTitle {{ color: {TEXT_SECONDARY}; font-size: 14px; font-weight: 600; background: transparent; }}
-QLabel#EmptySub {{ color: {TEXT_MUTED}; font-size: 11px; background: transparent; }}
+QLabel#EmptySub {{ color: {TEXT_MUTED}; font-size: 12px; background: transparent; }}
 """
 
 
@@ -271,7 +272,8 @@ class _SnippetCard(QFrame):
         self.enabled = enabled
         self.setObjectName("SnpCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(f"Edit snippet {trigger}")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         h = QHBoxLayout(self)
@@ -282,11 +284,15 @@ class _SnippetCard(QFrame):
         txt.setSpacing(2)
         self._trig_lbl = QLabel(trigger or "Untitled snippet")
         self._trig_lbl.setObjectName("CardTrigger")
+        self._trig_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._trig_lbl.setToolTip(trigger)
         preview = expansion.replace("\n", " ").strip()
         if len(preview) > 60:
             preview = preview[:58] + "…"
         self._prev_lbl = QLabel(preview or "empty expansion")
         self._prev_lbl.setObjectName("CardPreview")
+        self._prev_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._prev_lbl.setToolTip(expansion)
         txt.addWidget(self._trig_lbl)
         txt.addWidget(self._prev_lbl)
         h.addLayout(txt, 1)
@@ -299,9 +305,10 @@ class _SnippetCard(QFrame):
 
         self._pill = QPushButton("ON" if enabled else "OFF")
         self._pill.setObjectName("ToggleOn" if enabled else "Toggle")
-        self._pill.setFixedSize(34, 18)
+        self._pill.setMinimumSize(42, 30)
+        self._pill.setAccessibleName(f"Enable or disable snippet {trigger}")
         self._pill.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._pill.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._pill.clicked.connect(lambda: self.toggled.emit(self.trigger))
         h.addWidget(self._pill)
 
@@ -323,9 +330,16 @@ class _SnippetCard(QFrame):
             self.clicked.emit(self.trigger)
         super().mouseReleaseEvent(event)
 
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.clicked.emit(self.trigger)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
 
 class SnippetsPage(QWidget):
-    """Wispr-Flow-style snippet manager: list + focused editor."""
+    """Native snippet manager: list and focused editor."""
 
     def __init__(self, snippets_manager, parent=None):
         super().__init__(parent)
@@ -377,6 +391,7 @@ class SnippetsPage(QWidget):
         self._list_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self._list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._list_container = QWidget()
+        self._list_container.setStyleSheet("background: transparent;")
         self._list_layout = QVBoxLayout(self._list_container)
         self._list_layout.setContentsMargins(0, 2, 4, 2)
         self._list_layout.setSpacing(6)
@@ -419,7 +434,7 @@ class SnippetsPage(QWidget):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon = QLabel("⚡")
+        icon = QLabel("Snippets")
         icon.setObjectName("EmptyIcon")
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         t = QLabel("No snippet selected")
@@ -466,6 +481,7 @@ class SnippetsPage(QWidget):
         v.addWidget(lbl)
         self._trigger_input = QLineEdit()
         self._trigger_input.setObjectName("SnpField")
+        self._trigger_input.setAccessibleName("Spoken trigger")
         self._trigger_input.setPlaceholderText("e.g. email signature")
         self._trigger_input.textChanged.connect(self._on_dirty)
         v.addWidget(self._trigger_input)
@@ -476,6 +492,7 @@ class SnippetsPage(QWidget):
         v.addWidget(cat_lbl)
         self._category_input = QLineEdit()
         self._category_input.setObjectName("SnpField")
+        self._category_input.setAccessibleName("Snippet category")
         self._category_input.setPlaceholderText("e.g. Email (optional)")
         self._category_input.textChanged.connect(self._on_dirty)
         v.addWidget(self._category_input)
@@ -492,6 +509,7 @@ class SnippetsPage(QWidget):
 
         self._expansion_input = QTextEdit()
         self._expansion_input.setObjectName("SnpExpansion")
+        self._expansion_input.setAccessibleName("Expansion text")
         self._expansion_input.setPlaceholderText(
             "The full text Rota types when it hears the trigger…"
         )
@@ -509,7 +527,7 @@ class SnippetsPage(QWidget):
             b = QPushButton(f"{{{{{var}}}}}")
             b.setObjectName("VarBtn")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             b.clicked.connect(lambda _, v_=var: self._insert_var(v_))
             var_row.addWidget(b)
         var_row.addStretch()
@@ -600,7 +618,7 @@ class SnippetsPage(QWidget):
             chip = QPushButton(label)
             chip.setObjectName("ChipOn" if cat == self._category else "Chip")
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            chip.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             chip.clicked.connect(lambda _, c=cat: self._on_category(c))
             self._chip_row.addWidget(chip)
         self._chip_row.addStretch()
@@ -711,7 +729,7 @@ class SnippetsPage(QWidget):
             color = DANGER
         elif n > MAX_EXPANSION * 0.8:
             color = WARNING
-        self._counter.setStyleSheet(f"color: {color}; font-size: 11px; background: transparent;")
+        self._counter.setStyleSheet(f"color: {color}; font-size: 12px; background: transparent;")
         preview_src = text.strip()
         self._preview.setText(
             _resolve_preview(preview_src)

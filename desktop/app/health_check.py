@@ -63,15 +63,9 @@ class StartupHealthChecker:
 
     def _run_and_callback(self, on_complete: Callable[[HealthCheckReport], None]) -> None:
         report = self.run()
-        try:
-            # If running within a Qt app, ensure callback is posted to the
-            # Qt main thread to avoid race conditions with UI state.
-            from PySide6.QtCore import QTimer
-
-            QTimer.singleShot(0, lambda: on_complete(report))
-        except Exception:
-            # Fallback: call directly
-            on_complete(report)
+        # The caller supplies a thread-safe dispatch (a Qt signal for the Hub).
+        # A static singleShot here has no worker event loop and can lose results.
+        on_complete(report)
 
     def run(self) -> HealthCheckReport:
         checks = [
@@ -305,9 +299,8 @@ class StartupHealthChecker:
 
         # Determine session type
         on_x11 = bool(os.environ.get("DISPLAY"))
-        on_wayland = (
-            os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
-            or bool(os.environ.get("WAYLAND_DISPLAY"))
+        on_wayland = os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(
+            os.environ.get("WAYLAND_DISPLAY")
         )
         session_type = "wayland" if on_wayland else "x11" if on_x11 else "unknown"
 

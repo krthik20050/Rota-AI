@@ -157,6 +157,15 @@ class TextInjector:
 
             pyperclip.copy(text)
 
+            if field_info and field_info.get("is_secure"):
+                return False, "Protected field — copied to clipboard"
+            if (
+                field_info
+                and field_info.get("hwnd")
+                and not ctypes.windll.user32.IsWindow(field_info["hwnd"])
+            ):
+                return False, "Destination closed — copied to clipboard"
+
             if not use_paste_shortcut:
                 return False, "Copied to clipboard"
 
@@ -189,6 +198,10 @@ class TextInjector:
                                 focus_text_input(text_inputs[0])
                 except Exception:
                     logger.exception("focus_restore_failed", correlation_id=correlation_id)
+
+                target_hwnd = field_info.get("hwnd")
+                if target_hwnd and ctypes.windll.user32.GetForegroundWindow() != target_hwnd:
+                    return False, "Destination changed — copied to clipboard"
 
             # Scale delays by text length — short text pastes near-instantly,
             # long text needs more time for the target app to render.
@@ -290,18 +303,18 @@ class TextInjector:
             self._pending_clipboard_restore = previous_clipboard
             self._pending_injection_succeeded = _injection_succeeded
             self._pending_restore_text_len = len(text)
+            self._pending_injected_text = text
 
     def restore_clipboard(self) -> None:
         """
         Perform deferred clipboard restore after injection.
 
-        Called from the main Qt thread via QTimer.singleShot(0, ...) so the
-        time.sleep(restore_delay) does NOT block the event loop during
-        injection. Must be called AFTER inject() returns.
+        Called after the target's clipboard consumption delay via QTimer.
+        Never sleep on the main Qt thread.
         """
+        injected_text = getattr(self, "_pending_injected_text", None)
         clipboard = getattr(self, "_pending_clipboard_restore", None)
         succeeded = getattr(self, "_pending_injection_succeeded", False)
-        text_len = getattr(self, "_pending_restore_text_len", 0)
         self._pending_clipboard_restore = None
         self._pending_injection_succeeded = False
         self._pending_restore_text_len = 0
@@ -312,8 +325,8 @@ class TextInjector:
         if not succeeded:
             return
         try:
-            restore_delay = min(0.8, 0.1 + (text_len / 100000.0) * 0.7)
-            time.sleep(restore_delay)
+            if injected_text is not None and pyperclip.paste() != injected_text:
+                return  # The user copied something else during the consumption delay.
             pyperclip.copy(clipboard)
         except Exception:
             pass

@@ -63,6 +63,7 @@ class AudioRecorder(QObject):
         self.chunk_size = chunk_size
         self._is_recording = False
         self._stream = None
+        self.input_device = None
         self._rms_value = 0.0
         self._active_session: RecordingSession | None = None
         # Silence auto-stop state
@@ -149,6 +150,7 @@ class AudioRecorder(QObject):
         self._is_recording = True
         self._active_session = session
         self._stream = sd.InputStream(
+            device=self.input_device or None,
             samplerate=self.samplerate,
             channels=1,
             dtype="float32",

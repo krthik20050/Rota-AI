@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QVBoxLa
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+from ui.styles.tokens import COLORS
 
 
 def _clear_layout(layout):
@@ -130,7 +131,9 @@ def update_from_dashboard(page, words_or_dashboard, wpm=None):
 # ---------------------------------------------------------------------------
 
 
-def _build_app_row(app_name: str, count: int, max_usage: int) -> QWidget:
+def _build_app_row(
+    app_name: str, count: int, max_usage: int, reduced_motion: bool = False
+) -> QWidget:
     """Build a single app breakdown row widget with animated progress bar."""
     row_widget = QWidget()
     row_lay = QHBoxLayout(row_widget)
@@ -145,16 +148,19 @@ def _build_app_row(app_name: str, count: int, max_usage: int) -> QWidget:
     prog.setValue(0)
     prog.setTextVisible(False)
     prog.setStyleSheet(
-        "QProgressBar { background: rgba(255, 255, 255, 0.1); border: none; border-radius: 3px; }"
-        "QProgressBar::chunk { background: #86EFAC; border-radius: 3px; }"
+        f"QProgressBar {{ background: {COLORS['border']}; border: none; border-radius: 3px; }}"
+        f"QProgressBar::chunk {{ background: {COLORS['accent']}; border-radius: 3px; }}"
     )
-    _anim = QPropertyAnimation(prog, b"value")
-    _anim.setDuration(900)
-    _anim.setStartValue(0)
-    _anim.setEndValue(count)
-    _anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-    _anim.start()
-    prog._bar_anim = _anim  # keep reference alive
+    if reduced_motion:
+        prog.setValue(count)
+    else:
+        _anim = QPropertyAnimation(prog, b"value")
+        _anim.setDuration(900)
+        _anim.setStartValue(0)
+        _anim.setEndValue(count)
+        _anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        _anim.start()
+        prog._bar_anim = _anim  # keep reference alive
     lbl_val = QLabel(f"{count} {'session' if count == 1 else 'sessions'}")
     lbl_val.setObjectName("SuggestionText")
     lbl_val.setStyleSheet("min-width: 70px; text-align: right; background: transparent;")
@@ -181,11 +187,20 @@ def _update_app_breakdown(page, app_usage):
         max_usage = max(app_usage.values()) if app_usage else 1
 
         for app_name, count in top_n:
-            page.app_breakdown_layout.addWidget(_build_app_row(app_name, count, max_usage))
+            page.app_breakdown_layout.addWidget(
+                _build_app_row(
+                    app_name, count, max_usage, bool(page.config.get("reduced_motion", False))
+                )
+            )
 
         if other_count > 0:
             page.app_breakdown_layout.addWidget(
-                _build_app_row(f"Others ({len(sorted_items) - 5} more)", other_count, max_usage)
+                _build_app_row(
+                    f"Others ({len(sorted_items) - 5} more)",
+                    other_count,
+                    max_usage,
+                    bool(page.config.get("reduced_motion", False)),
+                )
             )
     else:
         empty = QLabel("No application usage tracked yet.")
@@ -305,12 +320,12 @@ def _update_crutch_warning(page, enhanced):
             f"Your top crutch word is '{phrase}' used {count} times. Try pausing instead."
         )
         page.crutch_warning_card.setStyleSheet(
-            "background: rgba(248, 113, 113, 0.1); border: 1px solid rgba(248, 113, 113, 0.3); border-radius: 6px;"
+            f"background: {COLORS['error']}; border: 1px solid {COLORS['error']}; border-radius: 6px;"
         )
         title_lbl = page.crutch_warning_card.findChild(QLabel, "cw_title")
         if title_lbl:
             title_lbl.setStyleSheet(
-                "font-size: 10px; font-weight: bold; color: #F87171; background: transparent; border: none;"
+                f"font-size: 10px; font-weight: bold; color: {COLORS['error']}; background: transparent; border: none;"
             )
             title_lbl.setText("Crutch Word Warning")
         icon_lbl = page.crutch_warning_card.findChild(QLabel, "cw_icon")
@@ -321,12 +336,12 @@ def _update_crutch_warning(page, enhanced):
             "Excellent! No major filler or crutch words detected in your recent speaking."
         )
         page.crutch_warning_card.setStyleSheet(
-            "background: rgba(134, 239, 172, 0.1); border: 1px solid rgba(134, 239, 172, 0.3); border-radius: 6px;"
+            f"background: {COLORS['surface_active']}; border: 1px solid {COLORS['surface_active']}; border-radius: 6px;"
         )
         title_lbl = page.crutch_warning_card.findChild(QLabel, "cw_title")
         if title_lbl:
             title_lbl.setStyleSheet(
-                "font-size: 10px; font-weight: bold; color: #86EFAC; background: transparent; border: none;"
+                f"font-size: 10px; font-weight: bold; color: {COLORS['accent']}; background: transparent; border: none;"
             )
             title_lbl.setText("Verbal Purity High")
         icon_lbl = page.crutch_warning_card.findChild(QLabel, "cw_icon")
@@ -380,14 +395,16 @@ def _update_fillers_flow(page, top_phrases):
             lbl_rank.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl_rank.setFixedSize(20, 20)
             lbl_rank.setStyleSheet(
-                "background: rgba(255, 255, 255, 0.15); border-radius: 10px; color: #8E8E93; font-weight: bold; font-size: 10px;"
+                f"background: {COLORS['surface_secondary']}; border-radius: 10px; color: {COLORS['text_secondary']}; font-weight: bold; font-size: 10px;"
             )
             lbl_phrase = QLabel(phrase)
             lbl_phrase.setObjectName("InsightText")
-            lbl_phrase.setStyleSheet("font-weight: 600; color: #E8E8EA; background: transparent;")
+            lbl_phrase.setStyleSheet(
+                f"font-weight: 600; color: {COLORS['text_primary']}; background: transparent;"
+            )
             lbl_count = QLabel(f"{count} times")
             lbl_count.setObjectName("SuggestionText")
-            lbl_count.setStyleSheet("color: #8E8E93; background: transparent;")
+            lbl_count.setStyleSheet(f"color: {COLORS['text_secondary']}; background: transparent;")
             row_lay.addWidget(lbl_rank)
             row_lay.addWidget(lbl_phrase, 1)
             row_lay.addWidget(lbl_count)
@@ -427,20 +444,20 @@ def _update_achievements(page, achievements):
         det.setSpacing(2)
         lbl_name = QLabel(name)
         lbl_name.setStyleSheet(
-            f"font-size: 11px; font-weight: bold; color: {'#86EFAC' if unlocked else '#8E8E93'}; background: transparent;"
+            f"font-size: 11px; font-weight: bold; color: {COLORS['accent'] if unlocked else COLORS['text_secondary']}; background: transparent;"
         )
         lbl_desc = QLabel(desc)
         lbl_desc.setWordWrap(True)
         lbl_desc.setStyleSheet(
-            f"font-size: 9px; color: {'#C5C5C7' if unlocked else '#5A5A60'}; background: transparent;"
+            f"font-size: 9px; color: {COLORS['text_secondary'] if unlocked else COLORS['text_tertiary']}; background: transparent;"
         )
         det.addWidget(lbl_name)
         det.addWidget(lbl_desc)
         det.addStretch()
         item_lay.addWidget(lbl_icon, 0, Qt.AlignmentFlag.AlignTop)
         item_lay.addLayout(det, 1)
-        border_color = "rgba(134, 239, 172, 0.8)" if unlocked else "rgba(255, 255, 255, 0.08)"
-        bg_color = "rgba(134, 239, 172, 0.15)" if unlocked else "rgba(255, 255, 255, 0.05)"
+        border_color = COLORS["surface_active"] if unlocked else COLORS["border"]
+        bg_color = COLORS["surface_active"] if unlocked else COLORS["border"]
         ach_item.setStyleSheet(
             f"QFrame {{ background: {bg_color}; border: 1px solid {border_color}; border-radius: 6px; }}"
         )
@@ -511,15 +528,23 @@ def update_advanced_coaching(page, adv: dict):
         page.coach_tip_lbl.setText(sc.get("tip", ""))
         page.coach_drill_lbl.setText(sc.get("drill", ""))
         if "FILLER" in focus or "ELIMINATING" in focus:
-            border, bg, text = "rgba(248, 113, 113, 0.3)", "rgba(248, 113, 113, 0.08)", "#F87171"
+            border, bg, text = COLORS["error"], COLORS["error"], COLORS["error"]
         elif "RANGE" in focus or "VARIETY" in focus:
-            border, bg, text = "rgba(192, 132, 252, 0.3)", "rgba(192, 132, 252, 0.08)", "#C084FC"
+            border, bg, text = (
+                COLORS["surface_active"],
+                COLORS["surface_active"],
+                COLORS["text_secondary"],
+            )
         elif "PACING" in focus or "SPEED" in focus:
-            border, bg, text = "rgba(147, 197, 253, 0.3)", "rgba(147, 197, 253, 0.08)", "#93C5FD"
+            border, bg, text = (
+                COLORS["surface_active"],
+                COLORS["surface_active"],
+                COLORS["text_secondary"],
+            )
         elif "VOCABULARY" in focus or "PHRASING" in focus:
-            border, bg, text = "rgba(253, 224, 71, 0.3)", "rgba(253, 224, 71, 0.08)", "#FDE047"
+            border, bg, text = COLORS["warning"], COLORS["warning"], COLORS["warning"]
         else:
-            border, bg, text = "rgba(134, 239, 172, 0.3)", "rgba(134, 239, 172, 0.08)", "#86EFAC"
+            border, bg, text = COLORS["surface_active"], COLORS["surface_active"], COLORS["accent"]
         page.coach_container.setStyleSheet(
             f"QFrame {{ background: {bg}; border: 1.5px solid {border}; border-radius: 10px; }}"
         )

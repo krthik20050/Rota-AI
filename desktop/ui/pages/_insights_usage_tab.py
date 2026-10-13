@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QScrollArea,
@@ -25,12 +26,12 @@ def build_usage_tab(page) -> QScrollArea:
     scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
     container = QWidget()
-    container.setObjectName("TabContainer")
+    container.setObjectName("PageContent")
     lay = QVBoxLayout(container)
     lay.setContentsMargins(0, 0, 0, 10)
     lay.setSpacing(16)
 
-    stats = QHBoxLayout()
+    stats = QGridLayout()
     stats.setSpacing(12)
     page.total_words_card = page._stat_card(
         "Words Today",
@@ -55,10 +56,10 @@ def build_usage_tab(page) -> QScrollArea:
         "Consecutive days with at least one completed dictation.\n"
         "Resets if you skip a full calendar day.",
     )
-    stats.addWidget(page.total_words_card)
-    stats.addWidget(page.wpm_card)
-    stats.addWidget(page.session_card)
-    stats.addWidget(page.streak_card)
+    stats.addWidget(page.total_words_card, 0, 0)
+    stats.addWidget(page.wpm_card, 0, 1)
+    stats.addWidget(page.session_card, 1, 0)
+    stats.addWidget(page.streak_card, 1, 1)
     lay.addLayout(stats)
 
     speedo_card = QFrame()

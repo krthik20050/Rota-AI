@@ -29,7 +29,6 @@ from data.snippets import SnippetsManager
 from plat import get_hotkey_handler as _get_hotkey_handler
 from telemetry.latency_tracker import LatencyTracker
 from ui.debug_window import DebugWindow
-from ui.history_window import HistoryWindow
 from ui.main_window import MainWindow
 from ui.overlay.pill_overlay import PillOverlay
 from ui.toast import Toast
@@ -177,12 +176,27 @@ class RotaApp(
 
         self.overlay = PillOverlay()
         self.recorder.audio_level_signal.connect(self.overlay.on_audio_level)
+        self.recorder.input_device = self.config.get("microphone_device", "") or None
         self.overlay.stop_requested.connect(self._handle_hotkey_stop)
         self.overlay.cancel_requested.connect(self._cancel_recording)
+        self.overlay.start_requested.connect(self._handle_hotkey_start)
+        self.overlay.recovery_requested.connect(self.show_main_window)
+        scope = self.config.get("ui_font_scope", "app")
+        self.overlay.set_text_font(
+            self.config.get("ui_font_family", "Segoe UI")
+            if scope in ("app", "overlay")
+            else "Segoe UI",
+            self.config.get("ui_font_size", 14) if scope in ("app", "overlay") else 14,
+        )
+        self.overlay.set_reduced_motion(bool(self.config.get("reduced_motion", False)))
+        self.overlay.set_idle_visible(bool(self.config.get("show_rota_bar", True)))
 
         self.hotkey_bridge = HotkeySignalBridge()
         self.hotkey_bridge.start_requested.connect(self._handle_hotkey_start)
         self.hotkey_bridge.stop_requested.connect(self._handle_hotkey_stop)
+        self.hotkey_bridge.cancel_requested.connect(self._cancel_recording)
+        self.hotkey_bridge.health_report.connect(self._on_health_report)
+        self.hotkey_bridge.ui_callback.connect(self._run_ui_callback)
 
         self.main_window = MainWindow(
             self.history,
@@ -195,6 +209,7 @@ class RotaApp(
             config=self.config,
         )
         self.main_window.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        self.main_window.settings_page.setup_requested.connect(self._show_audio_setup)
 
         self._onboarding_pending = not self.config.get("onboarding_complete", False)
 
@@ -231,6 +246,7 @@ class RotaApp(
         _write_crash_flag()
 
         self.tray = self._create_tray()
+        self._setup_tray_connections()
         self.hotkey_handler = None
         self._pipeline_runner: Callable[[str], None] | None = None
         self._backup_manager = None
@@ -242,7 +258,10 @@ class RotaApp(
             on_start_clicked=self._handle_manual_start,
             on_stop_clicked=self._handle_manual_stop,
         )
-        self.debug_window.show()
+        from PySide6.QtGui import QKeySequence, QShortcut
+
+        self._debug_shortcut = QShortcut(QKeySequence("F12"), self.main_window)
+        self._debug_shortcut.activated.connect(self.debug_window.show)
 
         self._refresh_debug_window()
 
@@ -271,13 +290,27 @@ class RotaApp(
         from ui.onboarding import OnboardingDialog
 
         self._onboarding_dlg = OnboardingDialog(config=self.config, parent=None)
+        self._onboarding_dlg.practice_ready.connect(self._deferred_startup)
+        self._onboarding_dlg.practice_requested.connect(self._start_practice)
+        self._onboarding_dlg.practice_cancelled.connect(self._cancel_recording)
         self._onboarding_dlg.finished_signal.connect(self._on_onboarding_done)
+        self._onboarding_dlg.rejected.connect(self._on_onboarding_done)
         screen = self.app.primaryScreen().availableGeometry()
         self._onboarding_dlg.move(
             screen.center().x() - self._onboarding_dlg.width() // 2,
             screen.center().y() - self._onboarding_dlg.height() // 2,
         )
         self._onboarding_dlg.show()
+        if self._onboarding_dlg._step == self._onboarding_dlg._PRACTICE:
+            self._deferred_startup()
+
+    def _show_audio_setup(self):
+        existing = getattr(self, "_onboarding_dlg", None)
+        if existing is not None and existing.isVisible():
+            existing.raise_()
+            return
+        self._show_onboarding()
+        self._onboarding_dlg._show_step(self._onboarding_dlg._AUDIO)
 
     def _on_onboarding_done(self):
         from app.service_wiring import _inject_api_keys
@@ -294,16 +327,16 @@ class RotaApp(
 
     def _show_main_after_onboarding(self):
         self.main_window.show()
-        QTimer.singleShot(100, self._deferred_startup)
+        if not getattr(self, "_runtime_started", False):
+            QTimer.singleShot(100, self._deferred_startup)
 
     def _create_tray(self):
         project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         icon_path = os.path.join(project_root, "assets", "icon.ico")
         tray = RotaTrayIcon(icon_path=icon_path if os.path.exists(icon_path) else None)
-        tray.open_action.triggered.connect(self.show_history)
-        tray.settings_action.triggered.connect(self.show_settings)
         tray.report_action.triggered.connect(self._report_bug_from_tray)
-        tray.exit_action.triggered.connect(self.exit_app)
+        tray.history_action.triggered.connect(self.show_history)
+        tray.dictate_action.triggered.connect(self._tray_dictate)
         tray.open_action.setVisible(True)
         tray.settings_action.setVisible(True)
         tray.mode_action.setVisible(True)
@@ -312,8 +345,10 @@ class RotaApp(
         return tray
 
     def _deferred_startup(self):
+        if getattr(self, "_runtime_started", False):
+            return
+        self._runtime_started = True
         logger.info("deferred_startup_begin")
-        self._setup_tray_connections()
         hotkey = str(self.config.get("hotkey") or "f9")
         mode = str(self.config.get("hotkey_mode") or "toggle")
         HotkeyHandler = _get_hotkey_handler()
@@ -322,30 +357,16 @@ class RotaApp(
             mode=mode,
             start_callback=self.hotkey_bridge.start_requested.emit,
             stop_callback=self.hotkey_bridge.stop_requested.emit,
+            cancel_callback=self.hotkey_bridge.cancel_requested.emit,
         )
         hotkey_ok = self._start_hotkey_listener()
         self._load_transcriber_async(self._current_model_size)
         self._run_startup_health_checks(hotkey_ok)
+        if self.config.get("show_rota_bar", True):
+            self.overlay.show_overlay()
 
-        history_days = int(self.config.get("history_days", 30) or 30)
-        try:
-            # Prune history.db (raw transcript text) based on display window setting.
-            # session_store is NEVER pruned — it holds analytics (word counts, streaks,
-            # lifetime totals) that must survive beyond the display window.
-            pruned_h = self.history.prune_old_entries(history_days)
-            if pruned_h:
-                logger.info("startup_db_pruned", history_rows=pruned_h, days=history_days)
-        except Exception as e:
-            logger.error("startup_db_prune_failed", error=str(e))
-
-        try:
-            from utils.seeder import seed_mock_data
-
-            seeded = seed_mock_data(self.session_store)
-            if seeded > 0:
-                logger.info("seeded_mock_history_sessions", count=seeded)
-        except Exception as e:
-            logger.error("seeding_history_failed", error=str(e))
+        # History display range is a reversible filter, never a retention policy.
+        # Production startup must not seed synthetic analytics.
 
         # Register undo hotkey via the existing pynput listener — do NOT use the
         # `keyboard` library here. That library starts its own WH_KEYBOARD_LL hook
@@ -355,7 +376,7 @@ class RotaApp(
             if self.hotkey_handler is not None and self.hotkey_handler.backend == "pynput":
                 self.hotkey_handler.add_hotkey(
                     "ctrl+shift+z",
-                    lambda: QTimer.singleShot(0, self._do_undo_injection),
+                    lambda: self.hotkey_bridge.ui_callback.emit(self._do_undo_injection),
                 )
                 logger.info("undo_hotkey_registered")
             else:
@@ -407,9 +428,7 @@ class RotaApp(
                 "Hotkey listener registered" if hotkey_ok else "F9 hotkey failed to register",
             ),
         )
-        checker.run_async(
-            lambda report: QTimer.singleShot(0, lambda: self._on_health_report(report))
-        )
+        checker.run_async(self.hotkey_bridge.health_report.emit)
 
     def _on_health_report(self, report: HealthCheckReport):
         self._health_report = report
@@ -444,11 +463,44 @@ class RotaApp(
 
     @Slot()
     def _handle_manual_start(self):
+        self._dictation_target = self.main_window.home_page.practice_field
         self._dispatch_pipeline_action("start")
+        if self._active_session:
+            self._hub_session_id = self._active_session.id
+        self._dictation_target = None
+
+    @Slot(object)
+    def _run_ui_callback(self, callback):
+        callback()
+
+    def _start_practice(self):
+        dialog = getattr(self, "_onboarding_dlg", None)
+        if dialog is None:
+            return
+        if self.transcriber is None:
+            if not self._transcriber_loading:
+                self._load_transcriber_async(self._current_model_size)
+            dialog.receive_practice_error("Loading the speech model. Try again when it's ready.")
+            return
+        if self.state == RecordingState.LISTENING:
+            self._handle_manual_stop()
+        elif self.state == RecordingState.IDLE:
+            self._dictation_target = dialog._practice_input
+            self._dispatch_pipeline_action("start")
+            self._dictation_target = None
+            if self._active_session:
+                self._practice_session_id = self._active_session.id
+                dialog.set_practice_status("Listening. Speak a sentence, then finish dictation.")
 
     @Slot()
     def _handle_manual_stop(self):
         self._dispatch_pipeline_action("stop")
+
+    def _tray_dictate(self):
+        if self.state == RecordingState.LISTENING:
+            self._handle_hotkey_stop()
+        else:
+            self._handle_hotkey_start()
 
     def set_pipeline_runner(self, runner: Callable[[str], None]) -> None:
         self._pipeline_runner = runner
@@ -589,6 +641,7 @@ class RotaApp(
             mode=mode,
             start_callback=self.hotkey_bridge.start_requested.emit,
             stop_callback=self.hotkey_bridge.stop_requested.emit,
+            cancel_callback=self.hotkey_bridge.cancel_requested.emit,
         )
         self._start_hotkey_listener()
 
@@ -597,7 +650,7 @@ class RotaApp(
             if self.hotkey_handler is not None and self.hotkey_handler.backend == "pynput":
                 self.hotkey_handler.add_hotkey(
                     "ctrl+shift+z",
-                    lambda: QTimer.singleShot(0, self._do_undo_injection),
+                    lambda: self.hotkey_bridge.ui_callback.emit(self._do_undo_injection),
                 )
                 logger.info("undo_hotkey_re_registered")
         except Exception as e:
@@ -632,6 +685,25 @@ class RotaApp(
             self._load_transcriber_async(new_model_size)
 
         self.tray.update_status(self.config.get("hotkey_mode"), self.config.get("ai_enabled"))
+        scope = self.config.get("ui_font_scope", "app")
+        self.overlay.set_text_font(
+            self.config.get("ui_font_family", "Segoe UI")
+            if scope in ("app", "overlay")
+            else "Segoe UI",
+            self.config.get("ui_font_size", 14) if scope in ("app", "overlay") else 14,
+        )
+        self.overlay.set_reduced_motion(bool(self.config.get("reduced_motion", False)))
+        self.overlay.set_hands_free(self.config.get("hotkey_mode", "toggle") != "hold")
+        self.recorder.input_device = self.config.get("microphone_device", "") or None
+        self.overlay.set_idle_visible(bool(self.config.get("show_rota_bar", True)))
+        if self.config.get("show_rota_bar", True):
+            self.overlay.show_overlay()
+        elif self.state == RecordingState.IDLE:
+            self.overlay.hide_overlay()
+        self.main_window.home_page.refresh_config()
+        self.main_window.history_page.ai_processor = (
+            self.ai_processor if self.config.get("ai_enabled") else None
+        )
 
         if hasattr(self.main_window, "apply_font_settings"):
             self.main_window.apply_font_settings()
@@ -639,11 +711,8 @@ class RotaApp(
         self.main_window.refresh_history()
 
     def show_history(self):
-        ai_proc = self.ai_processor if self.config.get("ai_enabled") else None
-        date_display = self.config.get("date_display", "relative")
-        win = HistoryWindow(self.history, ai_processor=ai_proc, date_display=date_display)
-        win.exec()
-        self.main_window.refresh_history()
+        self.main_window._select_page("history")
+        self.show_main_window()
 
     def toggle_mode(self):
         current = self.config.get("hotkey_mode")
@@ -653,6 +722,8 @@ class RotaApp(
         if self.hotkey_handler is not None:
             self.hotkey_handler.set_mode(new_mode)
         self.tray.update_status(new_mode, self.config.get("ai_enabled"))
+        self.main_window.home_page.refresh_config()
+        self.overlay.set_hands_free(new_mode != "hold")
 
     def toggle_ai(self):
         enabled = not self.config.get("ai_enabled")
@@ -661,6 +732,10 @@ class RotaApp(
         self.tray.update_status(self.config.get("hotkey_mode"), enabled)
 
     def exit_app(self):
+        history_worker = getattr(self.main_window.history_page, "_worker", None)
+        if history_worker is not None and history_worker.isRunning():
+            self.show_toast("Finishing the history update. Try quitting again in a moment.")
+            return
         if self._instance_wake_notifier is not None:
             self._instance_wake_notifier.setEnabled(False)
             self._instance_wake_notifier.deleteLater()
@@ -711,7 +786,7 @@ class RotaApp(
 
         def on_update_found(latest: str, url: str) -> None:
             # Marshal to Qt main thread
-            QTimer.singleShot(0, lambda: self._show_update_toast(latest, url))
+            self.hotkey_bridge.ui_callback.emit(lambda: self._show_update_toast(latest, url))
 
         check_for_update(__version__, on_update_found)
 

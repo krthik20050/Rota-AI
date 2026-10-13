@@ -206,7 +206,9 @@ class TestMacOSSetupWizard:
 def _make_onboarding_config():
     """Create a MagicMock config that returns valid defaults for OnboardingDialog."""
     config = MagicMock()
-    config.get.return_value = "base.en"  # model_size must not be None
+    config.get.side_effect = lambda key, default=None: {"hotkey": "f9", "onboarding_step": 0}.get(
+        key, default
+    )
     return config
 
 
@@ -219,7 +221,7 @@ class TestOnboardingDialog:
 
         dialog = OnboardingDialog(config=None)
         assert dialog._step == 0
-        assert dialog._TOTAL_STEPS == 2
+        assert dialog._TOTAL_STEPS == 4
         assert not dialog._closing
         assert dialog._stack is not None
 
@@ -272,31 +274,18 @@ class TestOnboardingDialog:
 
         config = _make_onboarding_config()
         dialog = OnboardingDialog(config=config)
-        # Navigate to ready step (step 1 of 2)
-        dialog._next()
+        for _ in range(dialog._READY):
+            dialog._next()
         assert dialog._step == dialog._READY
 
-    def test_mouse_drag_events(self):
+    def test_typing_does_not_verify_practice(self):
         _ensure_app()
         from ui.onboarding import OnboardingDialog
 
         dialog = OnboardingDialog(config=None)
-        from PySide6.QtCore import QPoint
-
-        # Simulate mouse press + move (should not crash)
-        event_press = MagicMock()
-        event_press.button.return_value = Qt.MouseButton.LeftButton
-        pos_mock = MagicMock()
-        pos_mock.y.return_value = 10.0  # Within title bar (y < 42)
-        event_press.position.return_value = pos_mock
-        event_press.globalPosition.return_value.toPoint.return_value = QPoint(100, 100)
-        dialog.mousePressEvent(event_press)
-        event_move = MagicMock()
-        event_move.buttons.return_value = Qt.MouseButton.LeftButton
-        event_move.globalPosition.return_value.toPoint.return_value = QPoint(120, 120)
-        dialog.mouseMoveEvent(event_move)
-        # mouseMoveEvent updates _drag_pos to the new position for window dragging
-        assert dialog._drag_pos == QPoint(120, 120)
+        dialog._show_step(dialog._PRACTICE)
+        dialog._practice_input.setPlainText("Manually typed text")
+        assert not dialog._practice_verified
 
 
 # ===================================================================
@@ -672,11 +661,11 @@ class TestRotaTrayIcon:
 
         tray = RotaTrayIcon()
         tray.update_status("hold", True)
-        assert "Hold to Record" in tray.mode_action.text()
+        assert "Push to talk" in tray.mode_action.text()
         assert "ON" in tray.ai_action.text()
 
         tray.update_status("toggle", False)
-        assert "Toggle Mode" in tray.mode_action.text()
+        assert "Hands free" in tray.mode_action.text()
         assert "OFF" in tray.ai_action.text()
 
     def test_update_runtime_state(self):

@@ -6,6 +6,8 @@ from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, Q
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from ui.styles.tokens import COLORS
+
 
 class SpeedometerWidget(QWidget):
     """Paints a semi-circle arc speedometer with value + label."""
@@ -16,6 +18,7 @@ class SpeedometerWidget(QWidget):
         self._display_value = 0
         self._max = max_value
         self._anim = None
+        self.reduced_motion = False
         self.setFixedSize(220, 130)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
 
@@ -41,6 +44,9 @@ class SpeedometerWidget(QWidget):
         self._value = min(int(v), self._max)
         if self._anim and self._anim.state() == QPropertyAnimation.State.Running:
             self._anim.stop()
+        if self.reduced_motion:
+            self.set_value(v)
+            return
         self._display_value = 0  # always start arc from zero
         anim = QPropertyAnimation(self, b"display_value", self)
         anim.setStartValue(0)
@@ -62,7 +68,7 @@ class SpeedometerWidget(QWidget):
         pct = min(1.0, self._display_value / max(1, self._max))
 
         # Track (left→right clockwise = negative span in Qt)
-        pen = QPen(QColor("#1A2220"), 13)
+        pen = QPen(QColor(COLORS["surface_secondary"]), 13)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setPen(pen)
         p.drawArc(rect, 180 * 16, -180 * 16)
@@ -71,14 +77,14 @@ class SpeedometerWidget(QWidget):
         # values (e.g. 43 of 10,000 daily words = 0.4%) visibly on the gauge
         # instead of rounding away to an invisible sub-degree arc.
         if pct > 0.0:
-            sweep = max(4 * 16, int(-pct * 180 * 16))
-            pen = QPen(QColor("#86EFAC"), 13)
+            sweep = -max(4 * 16, int(pct * 180 * 16))
+            pen = QPen(QColor(COLORS["accent"]), 13)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
             p.drawArc(rect, 180 * 16, sweep)
 
         # Value text — monospace for data feel
-        p.setPen(QColor("#F0F0F2"))
+        p.setPen(QColor(COLORS["text_primary"]))
         f = QFont("Courier New", 22)
         f.setWeight(QFont.Weight.Bold)
         p.setFont(f)
@@ -89,7 +95,7 @@ class SpeedometerWidget(QWidget):
         )
 
         # Sub-label
-        p.setPen(QColor("#5A5A60"))
+        p.setPen(QColor(COLORS["text_tertiary"]))
         p.setFont(QFont("Segoe UI", 10))
         p.drawText(
             QRectF(0, cy - r * 0.26, w, r * 0.26), Qt.AlignmentFlag.AlignCenter, "words today"
