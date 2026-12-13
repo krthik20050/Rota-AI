@@ -7,16 +7,26 @@ CLR_BASE = C["background"]
 CLR_ERROR = C["error"]
 CLR_WARNING = C["warning"]
 RADIUS_CONTAINER = "12px"
-SIDEBAR_W = 192
+SIDEBAR_W = 204
 
 ROTA_QSS = f"""
 QWidget {{ color: {C["text_primary"]}; font-family: 'Segoe UI'; font-size: 14px; }}
 QFrame#MainContainer, QDialog {{ background: {C["background"]}; border: 1px solid {C["border"]}; border-radius: 12px; }}
-QFrame#Sidebar {{ background: {C["surface_secondary"]}; border-right: 1px solid {C["border"]}; }}
+QFrame#Sidebar {{ background: #191B32; border-bottom-left-radius: 12px; }}
+QFrame#Sidebar QLabel#Brand {{ color: #FFFFFF; font-size: 30px; font-weight: 700; }}
+QFrame#Sidebar QLabel#StatusPill {{ color: #99EBD6; }}
+QFrame#Sidebar QLabel#NavGroup {{ color: #ADAFCB; padding: 8px 0; }}
+QFrame#Sidebar QPushButton {{ color: #DBDDF5; border-radius: 10px; }}
+QFrame#Sidebar QPushButton:hover {{ background: #2D304C; }}
+QFrame#Sidebar QPushButton:checked {{ background: #5143B2; color: #FFFFFF; }}
+QWidget#PageContent QFrame#ActivationSection {{ background: #EAE7FF; border: 1px solid #DDD7FF; border-radius: 18px; }}
+QFrame#ActivationSection QLabel#ShortcutKey {{ color: #FFFFFF; background: #322969; border: none; border-radius: 10px; }}
+QLabel#LatestText {{ background: #FFFFFF; border: 1px solid #E1E3EF; border-radius: 14px; padding: 20px; font-size: 17px; }}
+
 QFrame#TitleBar {{ background: {C["background"]}; }}
 QLabel {{ background: transparent; border: none; }}
 QLabel#Brand {{ font-size: 24px; font-weight: 600; }}
-QLabel#PageTitle, QLabel#StepTitle {{ font-size: 26px; font-weight: 600; }}
+QLabel#PageTitle, QLabel#StepTitle {{ font-size: 30px; font-weight: 700; }}
 QLabel#Subtitle, QLabel#StepBody, QLabel#FieldDesc, QLabel#FieldHint {{ color: {C["text_secondary"]}; }}
 QLabel#SectionLabel, QLabel#NavGroup {{ color: {C["text_tertiary"]}; font-size: 12px; font-weight: 600; }}
 QLabel#SectionTitle, QLabel#SectionHeading, QLabel#SettingsPageTitle {{ font-size: 16px; font-weight: 600; }}
@@ -25,7 +35,7 @@ QLabel#ShortcutKey {{ background: {C["surface"]}; border: 1px solid {C["border_s
 QLabel#ShortcutHint {{ color: {C["text_secondary"]}; font-size: 12px; }}
 QFrame#Section, QFrame#ActivationSection, QFrame#SettingsPageSection, QFrame#TranscriptRow {{ background: {C["surface"]}; border: 1px solid {C["border"]}; border-radius: 12px; }}
 QFrame#InlineNotice {{ background: {C["surface_secondary"]}; border: 1px solid {C["border"]}; border-radius: 6px; }}
-QPushButton {{ background: {C["surface"]}; color: {C["text_primary"]}; border: 1px solid {C["border"]}; border-radius: 6px; padding: 7px 12px; min-height: 18px; }}
+QPushButton {{ background: {C["surface"]}; color: {C["text_primary"]}; border: 1px solid {C["border"]}; border-radius: 9px; padding: 8px 14px; min-height: 18px; }}
 QPushButton:hover {{ background: {C["surface_hover"]}; border-color: {C["border_strong"]}; }}
 QPushButton:pressed {{ background: {C["surface_active"]}; }}
 QPushButton:focus, QLineEdit:focus, QTextEdit:focus, QComboBox:focus, QSpinBox:focus, QCheckBox:focus {{ border: 2px solid {C["focus_ring"]}; }}

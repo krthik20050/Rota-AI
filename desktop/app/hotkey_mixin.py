@@ -178,6 +178,8 @@ class HotkeyMixin:
             pass
 
     def on_start_recording(self):
+        if getattr(self, "_exit_pending", False):
+            return
         if self.state != RecordingState.IDLE:
             logger.info("Start ignored: invalid state=%s", self.state.value)
             log_event("hotkey_input", "ignored", action="start", reason=f"state:{self.state.value}")
@@ -238,29 +240,9 @@ class HotkeyMixin:
             except Exception:
                 session.app_context = None
             if not field_info.get("is_text_field"):
-                warn_no_text_field_banner(field_info.get("exe_name") or "")
-                text_inputs = scan_for_text_inputs(field_info.get("hwnd") or 0)
-                if text_inputs:
-                    auto_focused = focus_text_input(text_inputs[0])
-                    if auto_focused:
-                        logger.info(
-                            "auto_focused_text_input",
-                            class_name=text_inputs[0].get("class_name"),
-                            area=text_inputs[0].get("area"),
-                        )
-                        self.show_toast("Auto-selected text field — speak now")
-                        session.field_info = get_focused_field_info()
-                    else:
-                        self.show_toast(
-                            "Could not auto-focus text field — recording anyway. Click a text box before speaking",
-                            warning=True,
-                        )
-                else:
-                    self.show_toast(
-                        "No text field found — click a text box first, then press F9",
-                        warning=True,
-                    )
-                    logger.warning("no_text_inputs_found_in_window", exe=field_info.get("exe_name"))
+                self.show_toast(
+                    "Select a text field for your next dictation. This one will be saved to copy."
+                )
             try:
                 self.audio_controller.pause_or_mute()
             except Exception as ae:

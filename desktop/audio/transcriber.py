@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+import sys
 import threading
 import time
 import wave
@@ -124,6 +125,7 @@ class AudioTranscriber:
         self._compute_type = compute_type
         self._cpu_threads = cpu_threads
         self.transcription_quality = transcription_quality
+        self._local_files_only = False
         self.model = None  # faster-whisper WhisperModel, lazy-loaded
         self._is_running = False
 
@@ -176,8 +178,14 @@ class AudioTranscriber:
         cpu_threads = min(cpu_threads, 4)
 
         logger.info("loading_local_whisper model=%s cpu_threads=%d", self._model_size, cpu_threads)
+        model_source = self._model_size
+        if getattr(sys, "frozen", False) and self._model_size == "base.en":
+            bundled = Path(sys._MEIPASS) / "models" / "base.en"
+            if bundled.is_dir():
+                model_source = str(bundled)
         self.model = WhisperModel(
-            self._model_size,
+            model_source,
+            local_files_only=self._local_files_only,
             device=self._device,
             compute_type=self._compute_type,
             cpu_threads=cpu_threads,
@@ -186,9 +194,41 @@ class AudioTranscriber:
         self._warmup()
         return self.model
 
-    def ensure_loaded(self) -> None:
-        """Force-load local Whisper. Used by diagnostics/startup pre-warm."""
-        self._ensure_model()
+    def warm_vad(self) -> None:
+        """Preload Silero VAD ONNX runtime so first dictation never pays cold-load cost."""
+        try:
+            from audio.vad import trim_outer_silence
+
+            trim_outer_silence(
+                np.zeros(1600, dtype=np.float32), threshold=0.35, min_speech_duration_ms=96
+            )
+        except Exception:
+            logger.debug("vad_warmup_skipped", exc_info=True)
+
+    def warm_connections(self) -> None:
+        """Pre-open Groq TLS connection pool so first dictation avoids handshake delay."""
+        if not self._groq_api_key:
+            return
+        try:
+            client = self._get_groq_client()
+            client.get("/openai/v1/models", cast_to=object, options={"timeout": 2.5})
+        except Exception:
+            pass
+
+    def ensure_loaded(self, *, allow_download=True) -> None:
+        """Prefer available weights without waiting for the network."""
+        self.warm_vad()
+        self._local_files_only = True
+        try:
+            self._ensure_model()
+        except (OSError, ValueError):
+            if not allow_download:
+                raise
+            self._local_files_only = False
+            try:
+                self._ensure_model()
+            finally:
+                self._local_files_only = True
 
     def _warmup(self):
         try:
@@ -198,7 +238,8 @@ class AudioTranscriber:
                 pass
             logger.info("transcriber_warmup_complete model=%s", self._model_size)
         except Exception:
-            logger.warning("transcriber_warmup_failed", exc_info=True)
+            self.model = None
+            raise
 
     # ------------------------------------------------------------------ #
     #  Backend state management  (thread-safe)
@@ -247,52 +288,26 @@ class AudioTranscriber:
 
     def _get_groq_client(self):
         """Return a cached Groq client, creating it once on first use."""
-        if self._groq_client is None:
-            from groq import Groq
+        with self._state_lock:
+            if self._groq_client is None:
+                from groq import Groq
 
-            self._groq_client = Groq(api_key=self._groq_api_key)
-        return self._groq_client
+                self._groq_client = Groq(api_key=self._groq_api_key, max_retries=0)
+            return self._groq_client
 
     def _transcribe_groq(self, audio: np.ndarray, app_context: any = None) -> str:
-        """Call Groq Whisper API with dynamic app-context vocabulary priming."""
+        """Keep formatting instructions out of Whisper audio context."""
         wav_bytes = _numpy_to_wav_bytes(audio)
         client = self._get_groq_client()
-        prompt_parts = []
-        if self._initial_prompt:
-            prompt_parts.append(self._initial_prompt)
-
-        tone = "neutral"
-        if app_context:
-            if hasattr(app_context, "tone"):
-                tone = app_context.tone
-            elif isinstance(app_context, dict):
-                tone = app_context.get("tone", "neutral")
-            elif isinstance(app_context, str):
-                tone = app_context
-
-        if tone == "technical":
-            prompt_parts.append(
-                "Preserve technical terms, identifiers, and product names exactly. Do not invent code snippets, functions, classes, or terminal commands unless they were explicitly dictated."
-            )
-        elif tone == "casual":
-            prompt_parts.append(
-                "Casual tone, slang, shortcuts, friendly text messages, quick chat."
-            )
-        elif tone == "formal":
-            prompt_parts.append(
-                "Formal business English, professional vocabulary, structured sentences, proper capitalization, polite corporate dictation."
-            )
-        else:
-            prompt_parts.append("Transcribe spoken dictation accurately.")
-
         kwargs: dict = {
             "file": ("audio.wav", wav_bytes, "audio/wav"),
             "model": _GROQ_MODEL,
             "response_format": "text",
             "temperature": 0.0,
-            "prompt": " ".join(prompt_parts),
             "timeout": 15,  # seconds — prevent hanging when Groq is slow
         }
+        if self._initial_prompt:
+            kwargs["prompt"] = self._initial_prompt
         response = client.audio.transcriptions.create(**kwargs)
         text = (
             response
@@ -338,35 +353,8 @@ class AudioTranscriber:
             "vad_filter": False,
         }
 
-        prompt_parts = []
         if self._initial_prompt:
-            prompt_parts.append(self._initial_prompt)
-
-        tone = "neutral"
-        if app_context:
-            if hasattr(app_context, "tone"):
-                tone = app_context.tone
-            elif isinstance(app_context, dict):
-                tone = app_context.get("tone", "neutral")
-            elif isinstance(app_context, str):
-                tone = app_context
-
-        if tone == "technical":
-            prompt_parts.append(
-                "Preserve technical terms, identifiers, and product names exactly. Do not invent code snippets, functions, classes, or terminal commands unless they were explicitly dictated."
-            )
-        elif tone == "casual":
-            prompt_parts.append(
-                "Casual tone, slang, shortcuts, friendly text messages, quick chat."
-            )
-        elif tone == "formal":
-            prompt_parts.append(
-                "Formal business English, professional vocabulary, structured sentences, proper capitalization, polite corporate dictation."
-            )
-
-        if prompt_parts:
-            kwargs["initial_prompt"] = " ".join(prompt_parts)
-
+            kwargs["initial_prompt"] = self._initial_prompt
         segs, _ = self.model.transcribe(audio, **kwargs)
         return _strip_hallucinations(" ".join(seg.text for seg in segs).strip())
 
@@ -398,7 +386,14 @@ class AudioTranscriber:
         Returns (transcript_text, backend_used).
         Tries Groq first; falls back to local on failure or high latency.
         """
-        audio = self._preprocess_audio(audio)
+        from audio.vad import trim_outer_silence
+
+        # Gate before normalization amplifies room noise and trim dead leading/trailing
+        # silence while retaining internal pauses for punctuation.
+        trimmed = trim_outer_silence(audio, threshold=0.35, min_speech_duration_ms=96)
+        if not trimmed.size:
+            return "", "silence"
+        audio = self._preprocess_audio(trimmed)
         if self._should_use_groq():
             t0 = time.monotonic()
             try:
@@ -469,44 +464,77 @@ class AudioTranscriber:
 
         return best_pos if best_rms < _SILENCE_RMS else target
 
-    def _transcribe_chunked(self, full_audio: np.ndarray, app_context=None) -> list[str]:
+    def _transcribe_chunked(
+        self,
+        full_audio: np.ndarray,
+        app_context=None,
+        *,
+        progress=None,
+        checkpoint=None,
+        recognize=None,
+    ) -> tuple[list[str], str]:
+        """Resume at the last acknowledged sample; never return incomplete text.
+
+        ``checkpoint(candidate)`` must durably save the candidate or raise. The
+        caller-owned progress is updated only after that acknowledgement. A
+        failed save may repeat one segment on retry, but cannot omit its words.
+        Progress belongs to this exact recording and must not be shared across
+        concurrent calls.
         """
-        Transcribe arbitrarily long audio by splitting at silence boundaries
-        near every _MAX_CHUNK_S interval. Each segment is sent as a separate
-        Groq/local call so no single chunk exceeds the API size limit.
-        """
+        state = progress if progress is not None else {}
+        if not isinstance(state, dict):
+            raise ValueError("Invalid transcription progress for this recording")
+        start = state.get("next_sample", 0)
+        texts = state.get("texts", [])
+        backends = state.get("backends", [])
+        if (
+            type(start) is not int
+            or not 0 <= start <= len(full_audio)
+            or not isinstance(texts, list)
+            or not all(isinstance(text, str) for text in texts)
+            or not isinstance(backends, list)
+            or not all(isinstance(backend, str) for backend in backends)
+            or (start == 0 and (texts or backends))
+        ):
+            raise ValueError("Invalid transcription progress for this recording")
+        texts = list(texts)
+        backends = set(backends)
         max_samples = int(_MAX_CHUNK_S * _SAMPLERATE)
-        if len(full_audio) <= max_samples:
-            text, _ = self._transcribe_with_fallback(full_audio, app_context)
-            return [text] if text else []
-
-        duration_s = len(full_audio) / _SAMPLERATE
-        logger.info("long_session_chunking duration_s=%.1f chunk_s=%.0f", duration_s, _MAX_CHUNK_S)
-
-        texts: list[str] = []
-        start = 0
         while start < len(full_audio):
-            target = start + max_samples
-            if target >= len(full_audio):
-                segment = full_audio[start:]
+            end = min(start + max_samples, len(full_audio))
+            if end < len(full_audio):
+                split = self._find_split_point(full_audio, end)
+                if start < split <= len(full_audio):
+                    end = split
+            segment = full_audio[start:end]
+            # Only digital silence is safe to skip. Quiet speech must reach ASR.
+            if np.max(np.abs(segment)) <= 1e-6:
+                text, backend = "", ""
             else:
-                split = self._find_split_point(full_audio, target)
-                if split <= start:
-                    # Guard: _find_split_point returned a non-advancing position;
-                    # force progress to avoid an infinite loop.
-                    split = min(start + max_samples, len(full_audio))
-                segment = full_audio[start:split]
-                target = split
-
-            text, _ = self._transcribe_with_fallback(segment, app_context)
-            if text:
-                texts.append(text)
-            start = target
-
-        logger.info(
-            "long_session_chunks=%d joined_text_len=%d", len(texts), sum(len(t) for t in texts)
-        )
-        return texts
+                text, backend = (recognize or self._transcribe_with_fallback)(segment, app_context)
+                text = text.strip()
+                if not text and backend != "silence":
+                    raise RuntimeError(
+                        "No transcript returned for non-silent audio; retry required"
+                    )
+            next_texts = texts + ([text] if text else [])
+            next_backends = backends | ({backend} if backend and text else set())
+            candidate = {
+                "next_sample": end,
+                "texts": next_texts,
+                "backends": sorted(next_backends),
+            }
+            if checkpoint is not None:
+                checkpoint(
+                    {
+                        **candidate,
+                        "texts": list(next_texts),
+                        "backends": list(candidate["backends"]),
+                    }
+                )
+            state.update(candidate)
+            texts, backends, start = next_texts, next_backends, end
+        return texts, "+".join(sorted(backends))
 
     def process_stream(self, audio_generator) -> Generator[tuple[str, bool], None, None]:
         """
@@ -523,7 +551,7 @@ class AudioTranscriber:
 
         if accumulated:
             full_audio = np.concatenate(accumulated)
-            texts = self._transcribe_chunked(full_audio)
+            texts, _ = self._transcribe_chunked(full_audio)
             yield " ".join(texts), True
 
         self._is_running = False
@@ -532,18 +560,29 @@ class AudioTranscriber:
         """Single-shot transcription. Automatically chunks long recordings."""
         if full_audio is None or full_audio.size == 0:
             return ""
-        texts = self._transcribe_chunked(full_audio.astype(np.float32, copy=False), app_context)
+        texts, _ = self._transcribe_chunked(full_audio.astype(np.float32, copy=False), app_context)
         return " ".join(texts)
 
     def transcribe_array_with_backend(
-        self, full_audio: np.ndarray, app_context: any = None
+        self,
+        full_audio: np.ndarray,
+        app_context: any = None,
+        *,
+        progress=None,
+        checkpoint=None,
+        recognize=None,
     ) -> tuple[str, str]:
-        """Single-shot transcription with backend metadata."""
+        """Transcription with backend metadata and optional durable resume progress."""
         if full_audio is None or full_audio.size == 0:
             return "", ""
-        return self._transcribe_with_fallback(
-            full_audio.astype(np.float32, copy=False), app_context=app_context
+        texts, backend = self._transcribe_chunked(
+            full_audio.astype(np.float32, copy=False),
+            app_context=app_context,
+            progress=progress,
+            checkpoint=checkpoint,
+            recognize=recognize,
         )
+        return " ".join(texts), backend
 
     def transcribe_array_local(self, full_audio: np.ndarray, app_context: any = None) -> str:
         """Single-shot transcription that always uses local faster-whisper."""

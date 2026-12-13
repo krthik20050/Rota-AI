@@ -21,6 +21,7 @@ class PillOutcome(Enum):
     """Explicit result categories; network/offline status must come from evidence."""
 
     INSERTED = "inserted"
+    PASTE_SENT = "paste_sent"
     CANCELLED = "cancelled"
     NO_SPEECH = "no_speech"
     MIC_UNAVAILABLE = "mic_unavailable"
@@ -33,6 +34,10 @@ class PillOutcome(Enum):
 
 OUTCOME_PRESENTATION = {
     PillOutcome.INSERTED: ("Inserted", "Your transcript was inserted."),
+    PillOutcome.PASTE_SENT: (
+        "Sent",
+        "Text sent to your app. If it did not appear, use Copy last dictation in the tray.",
+    ),
     PillOutcome.CANCELLED: ("Cancelled", "Recording cancelled. Click Dictate to start again."),
     PillOutcome.NO_SPEECH: (
         "No speech detected",
@@ -59,7 +64,7 @@ OUTCOME_PRESENTATION = {
         "Open Hub to check your microphone and transcription model, then try again.",
     ),
     PillOutcome.INSERTION_FAILURE: (
-        "Saved - open Hub",
-        "Insertion failed. Your transcript is available in Hub history to copy.",
+        "Couldn't paste · Copy",
+        "Text did not paste. Click to copy your last dictation, then paste into your text field.",
     ),
 }

@@ -93,6 +93,29 @@ def build_recording_section(dlg, parent):
         dlg.hotkey_mode_combo,
     )
 
+    dlg.live_feedback_check = QCheckBox("Transcribe during pauses while recording")
+    form.addRow(dlg.live_feedback_check)
+    # Keep persisted bindings compatible until live previews are available again.
+    dlg.live_feedback_check.hide()
+    dlg._add_form_section(parent, form)
+
+    dlg.advanced_recording_button = QPushButton("Advanced transcription settings")
+    dlg.advanced_recording_button.setCheckable(True)
+    dlg.advanced_recording_button.setAccessibleName("Advanced transcription settings")
+    parent.addWidget(dlg.advanced_recording_button)
+    dlg.advanced_recording_panel = QWidget()
+    form = QFormLayout(dlg.advanced_recording_panel)
+    form.setSpacing(16)
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+    note = QLabel(
+        "These controls tune local transcription. Cloud transcription uses its provider's model."
+    )
+    note.setWordWrap(True)
+    form.addRow(note)
+    parent.addWidget(dlg.advanced_recording_panel)
+    dlg.advanced_recording_panel.hide()
+    dlg.advanced_recording_button.toggled.connect(dlg.advanced_recording_panel.setVisible)
+
     dlg.model_size_combo = NonScrollComboBox()
     dlg.model_size_combo.add_option("tiny (fastest, least accurate)", "tiny")
     dlg.model_size_combo.add_option("base (fast, decent accuracy)", "base")
@@ -133,16 +156,6 @@ def build_recording_section(dlg, parent):
         ),
         dlg.cpu_threads_combo,
     )
-
-    dlg.live_feedback_check = QCheckBox("Show partial text while recording")
-    form.addRow(
-        dlg._field_label(
-            "Live Feedback", "Displays a real-time preview of transcribed text as you speak."
-        ),
-        dlg.live_feedback_check,
-    )
-
-    dlg._add_form_section(parent, form)
 
 
 def _test_groq_key(key: str) -> tuple[bool, str]:
@@ -316,7 +329,7 @@ def build_formatting_section(dlg, parent):
     )
 
     dlg.ai_provider_combo = NonScrollComboBox()
-    dlg.ai_provider_combo.add_option("Auto (Gemini → Groq fallback)", "auto", recommended=True)
+    dlg.ai_provider_combo.add_option("Auto (Groq → Gemini fallback)", "auto", recommended=True)
     dlg.ai_provider_combo.add_option("Gemini Cloud LLM (best quality)", "gemini")
     dlg.ai_provider_combo.add_option("Groq Cloud LLM (ultra-fast)", "groq")
     dlg.ai_provider_combo.add_option("Ollama (local, offline)", "ollama")
@@ -324,7 +337,7 @@ def build_formatting_section(dlg, parent):
     ai_form.addRow(
         dlg._field_label(
             "Formatting Engine",
-            "Auto tries Gemini first then falls back to Groq. Use Ollama for fully offline processing.",
+            "Auto tries Groq first, then Gemini Flash Lite. Use Ollama for fully offline processing.",
         ),
         dlg.ai_provider_combo,
     )

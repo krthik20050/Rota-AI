@@ -14,6 +14,8 @@ class TranscriberMixin:
     """Transcriber async-load and readiness status helpers for RotaApp."""
 
     def _update_readiness_status(self):
+        if not self._recording_enabled:
+            return
         self.main_window.set_recording_enabled(
             self.transcriber is not None and not self._transcriber_loading,
             "The speech model is loading."
@@ -23,9 +25,7 @@ class TranscriberMixin:
         backend = getattr(self.hotkey_handler, "backend", None)
         hotkey = str(self.config.get("hotkey") or "hotkey").upper()
         if self._transcriber_loading:
-            self.main_window.update_hotkey_status(
-                f"Loading speech model... {hotkey} ready ({backend})"
-            )
+            self.main_window.update_hotkey_status("Preparing speech recognition…")
         elif self.transcriber is None:
             self.main_window.update_hotkey_status(
                 "Speech model unavailable — check Settings > Model"
@@ -50,6 +50,13 @@ class TranscriberMixin:
         return "Speech model failed to load — try a smaller model in Settings > Model"
 
     def _load_transcriber_async(self, model_size):
+        if self._exit_pending:
+            return
+        worker = self._processor_thread
+        if worker is not None and worker.isRunning():
+            worker.finished.connect(lambda: self._load_transcriber_async(self._current_model_size))
+            if worker.isRunning():
+                return
         cpu_threads = int(self.config.get("cpu_threads", 0))
         transcription_quality = str(self.config.get("transcription_quality", "balanced"))
         with self._transcriber_state_lock:
@@ -68,6 +75,8 @@ class TranscriberMixin:
             model_size,
             cpu_threads=cpu_threads,
             transcription_quality=transcription_quality,
+            inference_process=self._inference_process,
+            ai_processor=getattr(self, "ai_processor", None),
         )
         thread.loaded.connect(self._on_transcriber_loaded)
         thread.error.connect(self._on_transcriber_load_error)
@@ -103,24 +112,12 @@ class TranscriberMixin:
             "transcriber_loaded",
             requested_model_size=requested_model_size,
             actual_model_size=actual_model_size,
+            local_ready=getattr(transcriber, "local_ready", None),
             duration_ms=round(load_seconds * 1000, 2),
         )
         self._update_readiness_status()
-        # Pre-warm Silero VAD so first transcription has no model-load delay
-        import threading
-
-        def _prewarm_vad():
-            try:
-                import numpy as np
-
-                from audio.vad import strip_silence
-
-                strip_silence(np.zeros(1600, dtype=np.float32))
-                logger.debug("vad_prewarm_complete")
-            except Exception:
-                pass
-
-        threading.Thread(target=_prewarm_vad, daemon=True).start()
+        if getattr(transcriber, "local_ready", True) is False:
+            self.show_toast("Cloud dictation ready. Local model unavailable.", warning=True)
 
     @Slot(str, str)
     def _on_transcriber_load_error(self, model_size, error_message):

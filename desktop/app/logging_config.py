@@ -48,8 +48,9 @@ def configure_logging():
     _add_file_handler(os.path.join(_appdata_dir, "rota.log"))
 
     # Secondary: project logs/ dir for easy dev access
-    _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    _add_file_handler(os.path.join(_project_root, "logs", "rota.log"))
+    if not getattr(sys, "frozen", False):
+        _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        _add_file_handler(os.path.join(_project_root, "logs", "rota.log"))
     structlog.configure(
         processors=[
             structlog.processors.TimeStamper(fmt="iso", utc=False),

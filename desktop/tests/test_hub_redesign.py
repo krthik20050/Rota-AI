@@ -132,6 +132,8 @@ def test_clipboard_restore_respects_later_user_copy(monkeypatch, changed):
     injector._pending_clipboard_restore = "previous clipboard"
     injector._pending_injection_succeeded = True
     injector._pending_injected_text = "dictated words"
+    injector._pending_clipboard_sequence = 41
+    monkeypatch.setattr(injector, "_clipboard_sequence", lambda: 41)
     copy = Mock()
     monkeypatch.setattr(
         "injection.injector.pyperclip.paste", lambda: "user copied" if changed else "dictated words"

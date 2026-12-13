@@ -2,7 +2,8 @@
 Latency tracker — rolling average of pipeline timings.
 
 Tracks the last N sessions and computes average ASR, LLM, and injection
-times so we can measure against the Wispr Flow <700ms goal.
+times alongside measured stop-to-paste-attempt percentiles. A paste attempt
+is not confirmation that the receiving application displayed the text.
 
 Thread-safe (uses a lock since timings are updated from background thread
 and read from the main thread for the debug window).
@@ -10,6 +11,7 @@ and read from the main thread for the debug window).
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import deque
@@ -27,10 +29,11 @@ class SessionTimings:
     backend: str = ""
     timestamp: float = 0.0
     success: bool = True
+    stop_to_paste_attempt_ms: float | None = None
 
     @property
     def total_ms(self) -> float:
-        """Total end-to-end latency in milliseconds."""
+        """Processing stage total; excludes capture and GUI queue/dispatch delays."""
         return self.transcription_ms + self.ai_ms + self.injection_ms
 
     @property
@@ -38,7 +41,7 @@ class SessionTimings:
         """Color-coded status based on total latency."""
         total = self.total_ms
         if total < 700:
-            return "🟢"  # Goal achieved
+            return "🟢"  # Stage total below 700 ms
         elif total < 1500:
             return "🟡"  # Acceptable but slow
         else:
@@ -62,14 +65,15 @@ class LatencyTracker:
     def record_from_dict(self, timing_dict: dict, backend: str = "", success: bool = True) -> None:
         """Record timings from the _latest_timings dict format. Thread-safe."""
 
-        def _parse_ms(key: str) -> float:
-            val = timing_dict.get(key, "0 ms")
+        def _parse_ms(key: str, default=0.0) -> float | None:
+            val = timing_dict.get(key, default)
             if isinstance(val, str):
                 val = val.replace(" ms", "").replace(",", "")
             try:
-                return float(val)
+                parsed = float(val)
+                return parsed if math.isfinite(parsed) and parsed >= 0 else default
             except (ValueError, TypeError):
-                return 0.0
+                return default
 
         self.record(
             SessionTimings(
@@ -79,6 +83,7 @@ class LatencyTracker:
                 injection_ms=_parse_ms("injection_ms"),
                 backend=backend,
                 success=success,
+                stop_to_paste_attempt_ms=_parse_ms("stop_to_paste_attempt_ms", None),
             )
         )
 
@@ -122,30 +127,52 @@ class LatencyTracker:
             successes = sum(1 for s in self._sessions if s.success)
             return (successes / n) * 100.0
 
+    @property
+    def paste_attempt_percentiles(self) -> dict[str, float | int | None]:
+        """Linear-interpolated percentiles of available samples in the rolling window.
+
+        Missing, negative, and non-finite values are excluded. A measured zero
+        remains a sample; an empty window has no percentile, not zero latency.
+        """
+        with self._lock:
+            samples = sorted(
+                value
+                for session in self._sessions
+                if (value := session.stop_to_paste_attempt_ms) is not None
+                and math.isfinite(value)
+                and value >= 0
+            )
+
+        def percentile(fraction):
+            if not samples:
+                return None
+            rank = (len(samples) - 1) * fraction
+            lower = int(rank)
+            upper = min(lower + 1, len(samples) - 1)
+            return samples[lower] + (samples[upper] - samples[lower]) * (rank - lower)
+
+        return {"count": len(samples), "p50_ms": percentile(0.5), "p95_ms": percentile(0.95)}
+
     def summary(self) -> str:
-        """Return a formatted summary string for the debug window."""
+        """Return measured timings for the debug window, without receipt claims."""
         avg = self.average
-        count = self.session_count
-        total = avg.total_ms
-
-        if total < 700:
-            status = f"🟢 {total:.0f}ms"
-        elif total < 1500:
-            status = f"🟡 {total:.0f}ms"
-        else:
-            status = f"🔴 {total:.0f}ms"
-
+        percentiles = self.paste_attempt_percentiles
         lines = [
-            f"📊 LATENCY  (last {count} sessions)  {status}",
-            f"   Goal: <700ms  {'✓' if total < 700 else '✗'} Achieving",
+            f"PROCESSING STAGES (last {self.session_count} sessions): {avg.total_ms:.0f}ms",
             f"   ASR: {avg.transcription_ms:.0f}ms  |  "
-            f"LLM: {avg.ai_ms:.0f}ms  |  "
-            f"Inject: {avg.injection_ms:.0f}ms",
+            f"LLM: {avg.ai_ms:.0f}ms  |  Inject: {avg.injection_ms:.0f}ms",
         ]
+        if percentiles["count"]:
+            lines.append(
+                f"Stop → paste attempt ({percentiles['count']} samples): "
+                f"p50 {percentiles['p50_ms']:.0f}ms | p95 {percentiles['p95_ms']:.0f}ms"
+            )
+        else:
+            lines.append("Stop → paste attempt: no samples")
+        lines.append("   Attempt only; target receipt is not verified.")
         if avg.backend:
             lines.append(f"   Backend: {avg.backend}")
-        lines.append(f"   Success rate: {self.success_rate:.0f}%")
-
+        lines.append(f"   No reported error: {self.success_rate:.0f}%")
         return "\n".join(lines)
 
     def latest(self) -> SessionTimings | None:

@@ -64,6 +64,28 @@ def render(output: Path):
             widget.grab().save(str(output / f"{name}.png"))
 
         capture(window, "home-empty")
+        recovered = [
+            {
+                "id": "synthetic-recovery",
+                "created": "2026-10-19 10:30:00",
+                "text": "Please move our review to Thursday. I will send the updated notes",
+                "status": "pending",
+            }
+        ]
+        window.home_page.recovery_panel.set_entries(recovered)
+        capture(window, "home-saved-incomplete")
+        recovered[0].update(
+            status="ready",
+            text=(
+                "Please move our review to Thursday. I will send the updated notes before lunch."
+            ),
+        )
+        window.home_page.recovery_panel.set_entries(recovered)
+        capture(window, "home-saved-ready")
+        window.resize(860, 600)
+        capture(window, "home-saved-small")
+        window.home_page.recovery_panel.set_entries([])
+        window.resize(1100, 760)
         for text in [
             "Let's move the review to Thursday. I'll send the updated notes before lunch.",
             "The next release should make it easier to speak, edit, and get back to work.",

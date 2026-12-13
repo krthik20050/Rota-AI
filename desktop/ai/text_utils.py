@@ -138,6 +138,113 @@ def _sanitize_llm_output(result: str, original: str) -> str:
     return result.strip()
 
 
+_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth")
+_INLINE_ORDINAL_RE = re.compile(
+    r"^\s*First(?:ly)?[,:\s]+(?P<p1>[^.!?\n]+?)[.,;]?\s+"
+    r"Second(?:ly)?[,:\s]+(?P<p2>[^.!?\n]+?)"
+    r"(?:[.,;]?\s+Third(?:ly)?[,:\s]+(?P<p3>[^.!?\n]+?))?"
+    r"(?:[.,;]?\s+Fourth(?:ly)?[,:\s]+(?P<p4>[^.!?\n]+?))?"
+    r"(?:[.,;]?\s+Fifth(?:ly)?[,:\s]+(?P<p5>[^.!?\n]+?))?"
+    r"\s*\.?\s*$",
+    re.I,
+)
+_LIST_INTRO_RE = re.compile(
+    r"([^.!?\n]*?\b(?:"
+    r"(?:these|the following|some|several|\d+|two|three|four|five|six)\s+"
+    r"(?:things|items|tasks|steps|requirements|groceries|gifts|points|supplies|ingredients)"
+    r"|(?:things|items|tasks|groceries|gifts|supplies)\s+(?:that\s+)?(?:i|we|you)\s+(?:need|have|want)\s+to\s+\w+"
+    r"|shopping list|grocery list|packing list|to[- ]?do list"
+    r")\b[^,:.!?\n]*)"
+    r"(?:[,:.]\s+|\s+(?=(?:a |an |the |some |\d+ )\w+[^.!?\n]*,))([^.!?\n]+)\.?",
+    re.I,
+)
+
+
+def _format_explicit_list(text: str) -> str:
+    """Format clear enumerations without inventing items from an introduction."""
+    lines = [line.rstrip() for line in text.splitlines()]
+    if 2 <= len(lines) <= len(_ORDINALS):
+        items = []
+        matched_all = True
+        for index, (line, ordinal) in enumerate(zip(lines, _ORDINALS, strict=False), 1):
+            match = re.fullmatch(rf"(?:{index}[.)]|[•*-])\s+{ordinal}(?:ly)?,?\s+(.+)", line, re.I)
+            if not match:
+                matched_all = False
+                break
+            item = match[1].rstrip(",;")
+            items.append(f"{index}. {item[:1].upper()}{item[1:]}")
+        if matched_all:
+            return "\n".join(items)
+    if "\n" in text:
+        return text
+    ord_match = _INLINE_ORDINAL_RE.match(text)
+    if ord_match:
+        steps = [ord_match.group(f"p{i}") for i in range(1, 6) if ord_match.group(f"p{i}")]
+        if len(steps) >= 2:
+            formatted = []
+            for idx, step in enumerate(steps, 1):
+                cleaned = step.strip().rstrip(",;")
+                if not cleaned.endswith((".", "!", "?")):
+                    cleaned += "."
+                formatted.append(f"{idx}. {cleaned[:1].upper()}{cleaned[1:]}")
+            return "\n".join(formatted)
+    match = _LIST_INTRO_RE.fullmatch(text)
+    if not match:
+        return text
+    intro, body = match.groups()
+    # Only split a conjunction at the final item boundary. Keep compound
+    # names like "salt and pepper" intact elsewhere in the list.
+    items = re.split(r"[,;]\s+", body)
+    if len(items) < 2 or any(not part.strip() for part in items):
+        return text
+    if re.match(r"and\s+", items[-1], re.I):
+        items[-1] = re.sub(r"^and\s+", "", items[-1], flags=re.I)
+    elif len(re.findall(r"\band\b", items[-1], re.I)) == 1:
+        items[-1:] = re.split(r"\s+and\s+", items[-1], flags=re.I)
+    if len(items) < 3:
+        return text
+    return intro.strip() + ":\n" + "\n".join("• " + item.strip() for item in items)
+
+
+_TOPIC_START = re.compile(
+    r"(?:on (?:a separate|another|a different) (?:note|topic)|separately|meanwhile|"
+    r"moving on|as for|regarding|one more thing|in other news|finally|another issue)\b",
+    re.I,
+)
+
+
+def _paragraphs(text: str) -> str:
+    """Break dense prose only at sentence boundaries, preserving words and lists."""
+
+    def split_block(block):
+        long_block = len(block.split()) >= 80
+        if re.match(r"\s*(?:[•*-]|\d+[.)])\s", block):
+            return block
+        breaks = []
+        start = 0
+        for gap in re.finditer(r'(?<=[.!?]) +(?=[A-Z0-9"“])', block):
+            if re.search(
+                r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|[A-Z]|e\.g|i\.e)\.$",
+                block[max(0, gap.start() - 8) : gap.start()],
+            ):
+                continue
+            words = len(block[start : gap.start()].split())
+            topic = _TOPIC_START.match(block, gap.end())
+            # Prefer an explicit topic change over a nearby length-based break.
+            upcoming = block[gap.end() : gap.end() + 130]
+            next_topic = any(
+                _TOPIC_START.match(upcoming, m.end()) for m in re.finditer(r"[.!?] +", upcoming)
+            )
+            if (long_block and words >= 40 and not next_topic or topic and words >= 15) and len(
+                block[gap.end() :].split(None, 12)
+            ) >= 12:
+                breaks.append(block[start : gap.start()])
+                start = gap.end()
+        return "\n\n".join([*breaks, block[start:]])
+
+    return "\n".join(split_block(line) for line in text.split("\n"))
+
+
 def _is_too_different(candidate: str, original: str) -> bool:
     """
     Detect true AI hallucinations — only reject if the output is clearly wrong.
@@ -222,6 +329,7 @@ def _build_dynamic_prompt(
     field_text: str = "",
     personal_terms: list[str] | None = None,
     style_preferences: str = "",
+    compact: bool = False,
 ) -> str:
     """
     Build a context-aware system prompt dynamically for each dictation.
@@ -235,7 +343,16 @@ def _build_dynamic_prompt(
         return mode_prompt
 
     # Build the full dynamic prompt for "clean" mode
-    parts = [_BASE_SYSTEM_PROMPT]
+    parts = [
+        """You are a voice-to-text post-processor. Preserve the exact meaning, voice,
+negations, names, filenames, code tokens and questions. Fix capitalization, spelling,
+punctuation and grammar. End questions with ?. Remove only fillers, stutters and false
+starts. Resolve clear self-corrections using the final choice. Preserve meaningful
+emphasis. Format times, dates, quantities and currency naturally. Keep prose concise
+without summarizing. Preserve line breaks. Return only the cleaned dictation."""
+        if compact
+        else _BASE_SYSTEM_PROMPT
+    ]
 
     # Inject app context rules
     if app_context is not None:
@@ -267,13 +384,12 @@ def _build_dynamic_prompt(
             f'"""\n{truncated}\n"""'
         )
 
-    # Inject personal dictionary terms
+    # Inject personal dictionary terms (kept lean to minimize prompt tokens)
     if personal_terms:
-        terms_str = ", ".join(personal_terms[:100])  # Cap at 100 terms
+        terms_str = ", ".join(personal_terms[:25])
         parts.append(
             f"\n## PERSONAL VOCABULARY\n"
-            f"The user frequently uses these specific terms. Preserve their exact "
-            f"spelling and capitalization when they appear in the transcript:\n{terms_str}"
+            f"Preserve exact spelling/capitalization of these terms when spoken:\n{terms_str}"
         )
 
     # Inject per-user style preferences (learned over time from corrections)

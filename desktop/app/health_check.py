@@ -147,14 +147,14 @@ class StartupHealthChecker:
             )
 
     def _check_model_availability(self) -> HealthCheckItem:
-        # IMPORTANT: Do NOT load ctranslate2/WhisperModel here.
-        # Concurrent model instantiation from multiple threads corrupts the MKL
-        # heap and causes STATUS_FATAL_USER_CALLBACK_EXCEPTION (-1073740771).
-        # The real model load happens in TranscriberLoadThread — errors from that
-        # are surfaced via _on_transcriber_load_error.
+        # Native libraries belong to the inference child. The loader signals
+        # actual readiness after model preparation succeeds.
+        from importlib.util import find_spec
+
         started = time.perf_counter()
         try:
-            import faster_whisper  # noqa: F401 — just verify the package is installed
+            if find_spec("faster_whisper") is None:
+                raise ImportError("faster_whisper")
 
             _VALID_SIZES = {
                 "tiny",
@@ -179,7 +179,7 @@ class StartupHealthChecker:
             return HealthCheckItem(
                 name="model_availability",
                 status="ok",
-                message=f"Whisper model '{self.model_size}' configured — loading in background",
+                message=f"Whisper model '{self.model_size}' configured",
                 duration_ms=(time.perf_counter() - started) * 1000.0,
             )
         except ImportError:

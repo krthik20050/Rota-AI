@@ -43,12 +43,23 @@ class ProcessingPipelineMixin:
                 raise RuntimeError("processing already active")
 
             ai_processor = self.ai_processor if self.config.get("ai_enabled") else None
+            app_ctx = getattr(session, "app_context", None)
+            app_name = getattr(app_ctx, "process_name", "") or getattr(app_ctx, "app_name", "")
+            per_app = self.config.get("per_app_config", {}).get(app_name, {})
+            session.writing_mode = per_app.get(
+                "writing_mode", self.config.get("writing_mode", "clean")
+            )
+            session.ai_provider = per_app.get(
+                "ai_provider", self.config.get("ai_provider", "gemini")
+            )
             live_trans_enabled = bool(self.config.get("live_transcription_enabled", True))
             self._processor_thread = ProcessorThread(
                 session,
                 self.transcriber,
                 ai_processor,
                 live_transcription_enabled=live_trans_enabled,
+                recovery_store=getattr(self, "recovery_store", None),
+                inference_process=getattr(self, "_inference_process", None),
             )
             self._processing_session_id = session.id
             self._processor_thread.partial.connect(
@@ -65,6 +76,11 @@ class ProcessingPipelineMixin:
                 lambda: self._cleanup_processor_thread(session.id),
                 Qt.ConnectionType.QueuedConnection,
             )
+            if getattr(self, "recovery_store", None) is not None:
+                self._processor_thread.finished.connect(
+                    self._refresh_recoveries,
+                    Qt.ConnectionType.QueuedConnection,
+                )
             self._processor_thread.start()
 
     @Slot(str, str)
@@ -96,24 +112,13 @@ class ProcessingPipelineMixin:
             logger.error("stop_failed_missing_session")
             return
 
-        # Read existing field text for AI context BEFORE processor thread starts
-        # (the processor reads session.field_text during process_text())
-        try:
-            session.field_text = read_focused_field_text()
-        except Exception:
-            session.field_text = ""
+        session.stop_requested_at = time.perf_counter()
 
-        self._set_state(RecordingState.PROCESSING, "hotkey stop", session.id)
-        self._duration_timer.stop()
+        # Stop audio capture first so ProcessorThread wakes up on the sentinel immediately
+        # while UI state, field text, and background audio resume run concurrently.
         recording_seconds = time.time() - session.start_time
         self._last_recording_seconds = recording_seconds
         log = logger.bind(correlation_id=session.id)
-        log_event(
-            "recording_end",
-            duration_ms=recording_seconds * 1000.0,
-            correlation_id=session.id,
-        )
-
         try:
             self.recorder.stop(session)
         except Exception:
@@ -130,10 +135,27 @@ class ProcessingPipelineMixin:
                 logger.error("Failed to resume audio in stop error path", error=str(ae))
             return
 
-        try:
-            self.audio_controller.resume_or_unmute()
-        except Exception as ae:
-            logger.error("Failed to resume background audio", error=str(ae))
+        if not getattr(session, "field_text", None):
+            try:
+                session.field_text = read_focused_field_text()
+            except Exception:
+                session.field_text = ""
+
+        self._set_state(RecordingState.PROCESSING, "hotkey stop", session.id)
+        self._duration_timer.stop()
+        log_event(
+            "recording_end",
+            duration_ms=recording_seconds * 1000.0,
+            correlation_id=session.id,
+        )
+
+        def _resume_bg_audio():
+            try:
+                self.audio_controller.resume_or_unmute()
+            except Exception as ae:
+                logger.error("Failed to resume background audio", error=str(ae))
+
+        threading.Thread(target=_resume_bg_audio, daemon=True, name="bg-audio-resume").start()
 
         self.overlay.set_state(PillState.TRANSCRIBING)
 
@@ -236,6 +258,7 @@ class ProcessingPipelineMixin:
             if ai_failed:
                 self.show_toast("AI cleanup unavailable. Raw transcript used.")
             if not cleaned:
+                self._discard_completed_recovery(session)
                 log.info("processing_completed_empty")
                 self._sessions.pop(correlation_id, None)
                 self.overlay.show_success("No speech detected")
@@ -262,6 +285,7 @@ class ProcessingPipelineMixin:
                 cleaned, correlation_id
             )
             if command_recognized and command_ok:
+                self._discard_completed_recovery(session)
                 self._sessions.pop(correlation_id, None)
                 self.overlay.show_success("Edited")
                 self._set_state(RecordingState.SUCCESS, "voice edit command", correlation_id)
@@ -300,22 +324,13 @@ class ProcessingPipelineMixin:
             # Expand snippets before preserving the completed transcript.
             expanded = self.snippets.expand(cleaned)
             inject_text = expanded if expanded is not None else cleaned
+            self._latest_delivery_text = inject_text
 
             # Notify user when injecting long text so they know data wasn't lost
             _inject_chars = len(inject_text)
             _is_long_injection = _inject_chars > 8000  # ~1500 words
 
-            # Per-app config: override settings based on active app
             app_ctx = getattr(session, "app_context", None) if session else None
-            if app_ctx:
-                app_name = getattr(app_ctx, "process_name", "") or getattr(app_ctx, "app_name", "")
-                per_app = self.config.get("per_app_config", {}).get(app_name, {})
-                if per_app and self.ai_processor is not None:
-                    if "writing_mode" in per_app:
-                        self.ai_processor.writing_mode = per_app["writing_mode"]
-                    if "ai_provider" in per_app:
-                        self.ai_processor.ai_provider = per_app["ai_provider"]
-
             is_terminal = app_ctx and getattr(app_ctx, "category", "") == "terminal"
             if is_terminal:
                 logger.warning(
@@ -324,26 +339,23 @@ class ProcessingPipelineMixin:
                     process=getattr(app_ctx, "process_name", ""),
                 )
 
-            # Cursor marker split injection: if {{cursor}} is in the text,
-            # inject only the part before {{cursor}} — the cursor stays there
+            # Remove internal cursor tokens from the external payload.
             cursor_marker = (
                 self.snippets.cursor_marker()
                 if hasattr(self.snippets, "cursor_marker")
                 else "__CURSOR_MARKER__"
             )
-            cursor_split_tail = None
-            if cursor_marker in inject_text:
-                parts = inject_text.split(cursor_marker, 1)
-                inject_text = parts[0]
-                if len(parts) > 1 and parts[1]:
-                    cursor_split_tail = parts[1]
+            # Clipboard consumption is asynchronous. Keep the full expansion in
+            # one paste; an immediate suffix copy can replace an unread prefix.
+            inject_text = inject_text.replace(cursor_marker, "")
+            self._latest_delivery_text = inject_text
 
-            # Persist before injection so any target/clipboard failure is recoverable.
+            # Persist transcript to SQLite before injection so any target/clipboard failure
+            # is recoverable, but defer heavy Qt widget refresh until after paste.
             transcript_saved = False
             try:
                 self.history.add_entry(raw, cleaned, is_prompt)
                 transcript_saved = True
-                self.main_window.refresh_history(highlight_latest=True)
             except Exception:
                 logger.warning("history_add_entry_failed", exc_info=True)
                 if not transcript_saved:
@@ -351,6 +363,8 @@ class ProcessingPipelineMixin:
             log_event("injection_start", correlation_id=correlation_id)
             injection_start = time.perf_counter()
             field_info = session.field_info if session else None
+            external_injection = False
+            stop_to_paste_attempt_ms = None
             try:
                 if correlation_id == getattr(self, "_practice_session_id", None):
                     dialog = getattr(self, "_onboarding_dlg", None)
@@ -361,45 +375,48 @@ class ProcessingPipelineMixin:
                         success, msg = False, "Practice closed; saved to history"
                     self._practice_session_id = None
                 elif correlation_id == getattr(self, "_hub_session_id", None):
-                    self.main_window.home_page.practice_field.insertPlainText(inject_text)
+                    from injection.field_reader import space_at_caret
+
+                    field = self.main_window.home_page.practice_field
+                    cursor = field.textCursor()
+                    if not cursor.hasSelection() and cursor.position():
+                        previous = field.document().characterAt(cursor.position() - 1)
+                        inject_text = space_at_caret(previous, inject_text)
+                    field.insertPlainText(inject_text)
                     self._hub_session_id = None
                     success, msg = True, "Inserted into Rota"
                 else:
+                    external_injection = True
                     success, msg = self.injector.inject(
                         inject_text,
                         correlation_id=correlation_id,
                         field_info=field_info,
                         use_paste_shortcut=True,
                     )
+                    stop_requested_at = getattr(session, "stop_requested_at", None)
+                    if success and stop_requested_at is not None:
+                        stop_to_paste_attempt_ms = max(
+                            0.0, (time.perf_counter() - stop_requested_at) * 1000.0
+                        )
             finally:
                 # Allow the target to consume the clipboard before restoring it.
                 # The restore callback itself must not sleep on the UI thread.
-                if hasattr(self.injector, "restore_clipboard"):
-                    QTimer.singleShot(800, self.injector.restore_clipboard)
-            # If there's text after cursor, store it for optional paste
-            if cursor_split_tail:
-                # Store remaining text so Ctrl+V after injection pastes it
-                try:
-                    import pyperclip
-
-                    pyperclip.copy(cursor_split_tail)
-                except Exception:
-                    pass
-                QTimer.singleShot(
-                    100,
-                    lambda: self.show_toast(
-                        "Cursor placed — paste (Ctrl+V) to insert remaining text"
-                    ),
-                )
+                if external_injection and hasattr(self.injector, "restore_clipboard"):
+                    token = getattr(self.injector, "clipboard_restore_token", None)
+                    delay = getattr(self.injector, "clipboard_restore_delay_ms", 800)
+                    delay = delay if isinstance(delay, int) else 800
+                    restore = self.injector.restore_clipboard
+                    callback = (lambda: restore(token)) if isinstance(token, int) else restore
+                    QTimer.singleShot(delay, callback)
             if success:
                 self.auto_improvement.track_injection(correlation_id, inject_text)
                 if _is_long_injection:
                     self.show_toast(
-                        f"{len(inject_text.split())} words injected — long text handled successfully"
+                        f"{len(inject_text.split())} words sent. Copy them from history if needed."
                     )
             else:
                 self.show_toast(
-                    "Saved to history — paste (Ctrl+V) or open the app to copy", duration_ms=6000
+                    msg or "Check the destination and copy from history", duration_ms=6000
                 )
             injection_seconds = time.perf_counter() - injection_start
             log_event(
@@ -408,6 +425,7 @@ class ProcessingPipelineMixin:
                 duration_ms=injection_seconds * 1000.0,
                 success=success,
                 message=msg,
+                stop_to_paste_attempt_ms=stop_to_paste_attempt_ms,
                 correlation_id=correlation_id,
                 transcription_duration_ms=round(transcription_seconds * 1000, 2),
                 ai_duration_ms=round(ai_seconds * 1000, 2),
@@ -418,6 +436,7 @@ class ProcessingPipelineMixin:
                 "ai_ms": f"{round(ai_seconds * 1000, 2)} ms",
                 "injection_ms": f"{round(injection_seconds * 1000, 2)} ms",
                 "injection_success": str(success),
+                "stop_to_paste_attempt_ms": stop_to_paste_attempt_ms,
             }
 
             # Record latency for the debug dashboard
@@ -431,6 +450,7 @@ class ProcessingPipelineMixin:
                             injection_ms=injection_seconds * 1000.0,
                             backend=backend_used,
                             success=success,
+                            stop_to_paste_attempt_ms=stop_to_paste_attempt_ms,
                         )
                     )
             except Exception:
@@ -438,15 +458,21 @@ class ProcessingPipelineMixin:
 
             # Signal success to UI immediately after injection
             self._sessions.pop(correlation_id, None)
+            paste_sent = external_injection and (
+                getattr(self.injector, "last_delivery_status", None) == "attempted"
+            )
             if success:
-                self.overlay.show_success("Inserted")
+                if getattr(session, "ai_cleaned", False):
+                    self.overlay.show_success("AI cleaned")
+                else:
+                    self.overlay.show_success("Sent" if paste_sent else "Inserted")
             else:
                 self.overlay.show_error(
-                    "Saved · open Hub" if transcript_saved else "Copy words in Hub"
+                    "Couldn't paste · Copy" if transcript_saved else "Copy words in Hub"
                 )
             self._set_state(
                 RecordingState.SUCCESS if success else RecordingState.IDLE,
-                "inserted"
+                ("paste sent" if paste_sent else "inserted")
                 if success
                 else "saved for recovery"
                 if transcript_saved
@@ -461,6 +487,12 @@ class ProcessingPipelineMixin:
                     RecordingState.SUCCESS, "ready", correlation_id
                 ),
             )
+            try:
+                if transcript_saved:
+                    self.main_window.refresh_history(highlight_latest=True)
+                    self._discard_completed_recovery(session)
+            except Exception:
+                logger.warning("post_injection_history_refresh_failed", exc_info=True)
             self._clear_processor_refs(correlation_id)
 
             # --- Defer analytics to background thread (compute-heavy work off main thread) ---
@@ -680,6 +712,15 @@ class ProcessingPipelineMixin:
             self._practice_session_id = None
         if session:
             session.mark_failed()
+
+        if getattr(session, "recovery_saved", False):
+            self._refresh_recoveries()
+            self.overlay.show_error("Recording saved · Retry")
+            self.show_toast("Your recording is saved. Open Rota to retry the remaining words.")
+            self._sessions.pop(correlation_id, None)
+            self._set_state(RecordingState.IDLE, "recording saved for retry", correlation_id)
+            self._clear_processor_refs(correlation_id)
+            return
 
         # Determine which failures are non-critical (silent recovery)
         _silent_failures = {FAIL_VAD_NO_SPEECH, "FAIL_VAD_NO_SPEECH"}

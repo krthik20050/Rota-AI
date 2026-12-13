@@ -1,22 +1,22 @@
 """Rota's shared desktop design contract. Logical pixels scale with Qt DPI."""
 
 COLORS = {
-    "background": "#F7F5F0",
-    "surface": "#FFFEFB",
-    "surface_secondary": "#EFEEE8",
-    "surface_hover": "#E8E7DF",
-    "surface_active": "#E0E9E1",
-    "border": "#DDDCD3",
-    "border_strong": "#AEAEA2",
-    "text_primary": "#242923",
-    "text_secondary": "#555C53",
-    "text_tertiary": "#687065",
-    "accent": "#365B43",
-    "accent_hover": "#294A35",
-    "success": "#356343",
-    "warning": "#86601A",
-    "error": "#A13C32",
-    "focus_ring": "#426DAB",
+    "background": "#F6F7FB",
+    "surface": "#FFFFFF",
+    "surface_secondary": "#EEF0F8",
+    "surface_hover": "#E7E8F5",
+    "surface_active": "#E6E2FF",
+    "border": "#E1E3EF",
+    "border_strong": "#AFB4CA",
+    "text_primary": "#1D2036",
+    "text_secondary": "#515873",
+    "text_tertiary": "#636B84",
+    "accent": "#5943CE",
+    "accent_hover": "#4530AC",
+    "success": "#12765F",
+    "warning": "#966000",
+    "error": "#BE3549",
+    "focus_ring": "#6D57DE",
 }
 SPACE = (0, 4, 8, 12, 16, 24, 32, 40, 48)
 FONT_SIZE = {"small": 12, "body": 14, "label": 14, "section": 16, "title": 26}

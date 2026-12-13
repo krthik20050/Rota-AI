@@ -1,5 +1,3 @@
-import threading
-
 import numpy as np
 
 from utils.log import get_logger
@@ -9,24 +7,6 @@ logger = get_logger(__name__)
 # ── Failure codes ──────────────────────────────────────────────────────────
 FAIL_VAD_NO_SPEECH = "FAIL_VAD_NO_SPEECH"
 FAIL_VAD_ERROR = "FAIL_VAD_ERROR"
-
-_model = None
-_lock = threading.Lock()
-
-
-def _load_model():
-    """Lazy-load Silero VAD (ONNX backend, no torchaudio required)."""
-    global _model
-    if _model is not None:
-        return _model
-    with _lock:
-        if _model is not None:
-            return _model
-        from silero_vad import load_silero_vad
-
-        _model = load_silero_vad(onnx=True)
-        logger.debug("silero_vad_model_loaded")
-    return _model
 
 
 def strip_silence(
@@ -51,19 +31,14 @@ def strip_silence(
         speech_pad_ms: extra padding kept around each detected segment
     """
     try:
-        import torch
-        from silero_vad import collect_chunks, get_speech_timestamps
+        from faster_whisper.vad import get_speech_timestamps
 
         if audio is None or audio.size == 0:
             logger.debug("vad_empty_input")
             return np.array([], dtype=np.float32)
 
-        model = _load_model()
-        audio_t = torch.from_numpy(audio.astype(np.float32))
-
         timestamps = get_speech_timestamps(
-            audio_t,
-            model,
+            audio.astype(np.float32, copy=False),
             threshold=threshold,
             sampling_rate=sample_rate,
             min_speech_duration_ms=min_speech_duration_ms,
@@ -79,8 +54,9 @@ def strip_silence(
             )
             return np.array([], dtype=np.float32)
 
-        cleaned = collect_chunks(timestamps, audio_t)
-        result = cleaned.numpy().astype(np.float32)
+        result = np.concatenate([audio[t["start"] : t["end"]] for t in timestamps]).astype(
+            np.float32
+        )
         logger.debug(
             "vad_stripped_silence original_s=%.2f cleaned_s=%.2f",
             len(audio) / sample_rate,
@@ -90,6 +66,44 @@ def strip_silence(
 
     except Exception:
         logger.warning("%s vad_failed_returning_original", FAIL_VAD_ERROR, exc_info=True)
+        return audio
+
+
+def trim_outer_silence(
+    audio: np.ndarray,
+    sample_rate: int = 16000,
+    threshold: float = 0.35,
+    min_speech_duration_ms: int = 96,
+    outer_pad_ms: int = 160,
+) -> np.ndarray:
+    """Detect speech via Silero VAD and trim only leading/trailing silence.
+
+    Preserves internal pauses so ASR punctuation remains natural while shrinking
+    dead-air payload size. Returns empty float32 array if no speech is detected,
+    and returns the original audio on any VAD error.
+    """
+    try:
+        from faster_whisper.vad import get_speech_timestamps
+
+        if audio is None or audio.size == 0:
+            return np.array([], dtype=np.float32)
+
+        timestamps = get_speech_timestamps(
+            audio.astype(np.float32, copy=False),
+            threshold=threshold,
+            sampling_rate=sample_rate,
+            min_speech_duration_ms=min_speech_duration_ms,
+            speech_pad_ms=30,
+        )
+        if not timestamps:
+            return np.array([], dtype=np.float32)
+
+        pad_samples = int(sample_rate * (outer_pad_ms / 1000.0))
+        start = max(0, int(timestamps[0]["start"]) - pad_samples)
+        end = min(len(audio), int(timestamps[-1]["end"]) + pad_samples)
+        return audio[start:end].astype(np.float32, copy=False)
+    except Exception:
+        logger.warning("%s vad_trim_failed_returning_original", FAIL_VAD_ERROR, exc_info=True)
         return audio
 
 

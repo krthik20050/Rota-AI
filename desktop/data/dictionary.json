@@ -28,5 +28,5 @@
     "latency",
     "infrastructure"
   ],
-  "initial_prompt": "Voice dictation. Transcribe with proper punctuation, capitalization, and complete sentences."
+  "initial_prompt": ""
 }

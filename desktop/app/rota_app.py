@@ -10,6 +10,7 @@ from datetime import datetime
 
 import structlog
 from PySide6.QtCore import QObject, QSocketNotifier, Qt, QTimer, Slot
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from ai.auto_improvement import AutoImprovementSystem
@@ -19,6 +20,7 @@ from app.instance_guard import release_instance_mutex
 from app.logging_config import log_event
 from app.processing_pipeline_mixin import ProcessingPipelineMixin
 from app.recording_state_mixin import RecordingStateMixin
+from app.recovery_mixin import RecoveryMixin
 from app.service_wiring import build_app_services
 from app.signal_bridges import HotkeySignalBridge, RecordingState
 
@@ -27,6 +29,7 @@ from app.thread_lifecycle_mixin import ThreadLifecycleMixin
 from app.transcriber_mixin import TranscriberMixin
 from data.snippets import SnippetsManager
 from plat import get_hotkey_handler as _get_hotkey_handler
+from services.inference_process import InferenceProcess
 from telemetry.latency_tracker import LatencyTracker
 from ui.debug_window import DebugWindow
 from ui.main_window import MainWindow
@@ -89,6 +92,7 @@ def _check_crash_flag() -> str:
 
 
 class RotaApp(
+    RecoveryMixin,
     ThreadLifecycleMixin,
     RecordingStateMixin,
     TranscriberMixin,
@@ -99,7 +103,17 @@ class RotaApp(
     """Main application controller. Coordinates all subsystems via mixins."""
 
     def __init__(self, instance_listen_sock: socket.socket | None = None):
+        if sys.platform == "win32":
+            import ctypes
+
+            try:
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RotaAI.Desktop")
+            except OSError:
+                logger.warning("app_identity_unavailable")
         self.app = QApplication(sys.argv)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self._icon_path = os.path.join(root, "assets", "icon.ico")
+        self.app.setWindowIcon(QIcon(self._icon_path))
         super().__init__()
         self.app.setQuitOnLastWindowClosed(False)
         self.app.setApplicationName("Rota")
@@ -147,6 +161,8 @@ class RotaApp(
         self._hotkey_restart_attempted = False
         self._processing_session_id = None
         self._processor_thread = None
+        self._exit_pending = False
+        self._inference_process = InferenceProcess() if sys.platform == "win32" else None
         self._retired_processor_threads = []
         self._processor_thread_lock = threading.Lock()
         self._duration_timer = QTimer()
@@ -180,7 +196,7 @@ class RotaApp(
         self.overlay.stop_requested.connect(self._handle_hotkey_stop)
         self.overlay.cancel_requested.connect(self._cancel_recording)
         self.overlay.start_requested.connect(self._handle_hotkey_start)
-        self.overlay.recovery_requested.connect(self.show_main_window)
+        self.overlay.recovery_requested.connect(self._recover_from_bar)
         scope = self.config.get("ui_font_scope", "app")
         self.overlay.set_text_font(
             self.config.get("ui_font_family", "Segoe UI")
@@ -209,7 +225,15 @@ class RotaApp(
             config=self.config,
         )
         self.main_window.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        if sys.platform == "win32":
+            from injection.windows_input import set_taskbar_identity
+
+            try:
+                set_taskbar_identity(int(self.main_window.winId()), self._icon_path)
+            except Exception:
+                logger.warning("taskbar_identity_unavailable", exc_info=True)
         self.main_window.settings_page.setup_requested.connect(self._show_audio_setup)
+        self._setup_recovery()
 
         self._onboarding_pending = not self.config.get("onboarding_complete", False)
 
@@ -331,11 +355,10 @@ class RotaApp(
             QTimer.singleShot(100, self._deferred_startup)
 
     def _create_tray(self):
-        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        icon_path = os.path.join(project_root, "assets", "icon.ico")
-        tray = RotaTrayIcon(icon_path=icon_path if os.path.exists(icon_path) else None)
+        tray = RotaTrayIcon(icon_path=self._icon_path)
         tray.report_action.triggered.connect(self._report_bug_from_tray)
         tray.history_action.triggered.connect(self.show_history)
+        tray.copy_latest_action.triggered.connect(self._copy_last_dictation)
         tray.dictate_action.triggered.connect(self._tray_dictate)
         tray.open_action.setVisible(True)
         tray.settings_action.setVisible(True)
@@ -343,6 +366,34 @@ class RotaApp(
         tray.ai_action.setVisible(True)
         tray.show()
         return tray
+
+    def _copy_last_dictation(self):
+        text = (
+            getattr(self, "_latest_delivery_text", "")
+            or self._latest_cleaned_text
+            or self._latest_raw_text
+        )
+        if not text:
+            entries = self.history.get_entries()
+            text = (entries[0][3] or entries[0][2]) if entries else ""
+        if not text:
+            self.show_toast("No dictation to copy yet")
+            return
+        text = text.replace(SnippetsManager.cursor_marker(), "")
+        # Invalidate pending restore even if the recovery text equals its payload.
+        token = getattr(self.injector, "clipboard_restore_token", None)
+        if isinstance(token, int):
+            self.injector.clipboard_restore_token += 1
+        QApplication.clipboard().setText(text)
+        self.show_toast("Copied. Paste into your text field.")
+
+    def _recover_from_bar(self):
+        from ui.overlay.pill_state import PillOutcome
+
+        if self.overlay.get_outcome() == PillOutcome.INSERTION_FAILURE:
+            self._copy_last_dictation()
+        else:
+            self.show_main_window()
 
     def _deferred_startup(self):
         if getattr(self, "_runtime_started", False):
@@ -732,8 +783,32 @@ class RotaApp(
         self.tray.update_status(self.config.get("hotkey_mode"), enabled)
 
     def exit_app(self):
+        loader = getattr(self, "_transcriber_thread", None)
+        if loader is not None and loader.isRunning():
+            if not self._exit_pending:
+                self._exit_pending = True
+                loader.finished.connect(self.exit_app, Qt.ConnectionType.QueuedConnection)
+            loader.requestInterruption()
+            if not loader.isRunning():
+                QTimer.singleShot(0, self.exit_app)
+            return
+        worker = self._processor_thread
+        if worker is not None and worker.isRunning():
+            # Reject already-queued results while completing a requested exit.
+            self._processing_session_id = None
+            if not self._exit_pending:
+                self._exit_pending = True
+                worker.finished.connect(self.exit_app, Qt.ConnectionType.QueuedConnection)
+                self.show_toast("Finishing the saved recording, then quitting.")
+            self.recorder.stop()
+            worker.requestInterruption()
+            worker.quit()
+            if not worker.isRunning():
+                QTimer.singleShot(0, self.exit_app)
+            return
         history_worker = getattr(self.main_window.history_page, "_worker", None)
         if history_worker is not None and history_worker.isRunning():
+            self._exit_pending = False
             self.show_toast("Finishing the history update. Try quitting again in a moment.")
             return
         if self._instance_wake_notifier is not None:
@@ -754,15 +829,11 @@ class RotaApp(
         if self.hotkey_handler is not None:
             self.hotkey_handler.stop_listening()
         self.recorder.stop()
-        if self._processor_thread is not None and self._processor_thread.isRunning():
-            self._processor_thread.requestInterruption()
-            self._processor_thread.quit()
-            if not self._processor_thread.wait(1000):
-                self._processor_thread.terminate()
-                self._processor_thread.wait(1000)
         if self._transcriber_thread is not None and self._transcriber_thread.isRunning():
             self._transcriber_thread.quit()
             self._transcriber_thread.wait(1000)
+        if self._inference_process is not None:
+            self._inference_process.close()
 
         # Auto-backup on exit
         if hasattr(self, "_backup_manager") and self._backup_manager is not None:

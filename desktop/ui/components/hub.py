@@ -4,8 +4,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout
 
-from ui.styles.tokens import COLORS
-
 
 def label(text, role="Subtitle", parent=None):
     widget = QLabel(text, parent)
@@ -41,7 +39,7 @@ def navigation_icon(kind):
     pixmap.setDevicePixelRatio(2)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(QPen(QColor(COLORS["text_secondary"]), 1.5))
+    painter.setPen(QPen(QColor("#C7C6EC"), 1.5))
     if kind == "home":
         painter.drawLine(3, 9, 10, 3)
         painter.drawLine(10, 3, 17, 9)

@@ -4,7 +4,7 @@
 ; Output: installer-output\RotaAI-Setup.exe
 
 #define AppName "Rota AI"
-#define AppVersion "1.0.0"
+#define AppVersion "1.3.0"
 #define AppPublisher "Rota AI"
 #define AppURL "https://github.com/krthik20050/Rota-AI"
 #define AppExeName "RotaAI.exe"
@@ -43,16 +43,16 @@ Name: "startupicon"; Description: "Start Rota AI when Windows starts"; GroupDesc
 
 [Files]
 ; Everything PyInstaller built
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.log,*.db,*.db-wal,*.db-shm,*.sqlite,*.sqlite3,.env"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 ; Start menu
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; AppUserModelID: "RotaAI.Desktop"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 ; Desktop (optional)
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon; AppUserModelID: "RotaAI.Desktop"
 ; Startup (optional)
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: startupicon
+Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: startupicon; AppUserModelID: "RotaAI.Desktop"
 
 [Run]
 ; Offer to launch after install

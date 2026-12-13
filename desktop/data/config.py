@@ -153,7 +153,7 @@ class AppConfig:
     hotkey_mode: str = "toggle"  # "toggle" | "hold"
 
     # ── Transcription ───────────────────────────────────────────────────
-    model_size: str = "small.en"
+    model_size: str = "base.en"
     transcription_quality: str = "fast"  # "fast" | "balanced" | "accurate"
     live_transcription_enabled: bool = True
     cpu_threads: int = 0  # 0 = auto
@@ -240,7 +240,7 @@ class ConfigManager:
         "gemini_api_key": "",
         "hotkey": "f9",
         "hotkey_mode": "toggle",
-        "model_size": "small.en",
+        "model_size": "base.en",
         "ai_enabled": True,
         "ai_provider": "gemini",
         "bg_audio_control": "pause",

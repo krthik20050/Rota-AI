@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRect, Qt, QTimer, QVariantAnimation, Signal, Slot
-from PySide6.QtGui import QColor, QCursor, QFont, QPainter
+from PySide6.QtCore import QPointF, QRect, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
 from ui.overlay.animation_utils import (
@@ -18,7 +18,6 @@ from ui.overlay.animation_utils import (
 )
 from ui.overlay.pill_state import OUTCOME_PRESENTATION, PillOutcome, PillState
 from ui.overlay.waveform_widget import WaveformWidget
-from ui.styles.tokens import COLORS
 
 
 class PillOverlay(QWidget):
@@ -29,19 +28,19 @@ class PillOverlay(QWidget):
     stop_requested = Signal()
     start_requested = Signal()
     recovery_requested = Signal()
-    HEIGHT = 34
-    RADIUS = 17
+    HEIGHT = 26
+    RADIUS = 13
     MARGIN_BOTTOM = 20
     STATE_WIDTHS = {
-        PillState.IDLE: 104,
-        PillState.RECORDING: 132,
-        PillState.TRANSCRIBING: 136,
-        PillState.PROCESSING: 136,
-        PillState.DONE: 150,
-        PillState.ERROR: 220,
+        PillState.IDLE: 52,
+        PillState.RECORDING: 106,
+        PillState.TRANSCRIBING: 54,
+        PillState.PROCESSING: 54,
+        PillState.DONE: 64,
+        PillState.ERROR: 110,
     }
-    BG_COLOR = QColor(COLORS["text_primary"])
-    TEXT_COLOR = QColor(COLORS["background"])
+    BG_COLOR = QColor("#151727")
+    TEXT_COLOR = QColor("#FAFAFF")
     DONE_TEXT_COLOR = QColor("#A8D6C0")
     ERROR_TEXT_COLOR = QColor("#F2C29C")
 
@@ -76,16 +75,14 @@ class PillOverlay(QWidget):
         self._font.setWeight(QFont.Weight.Medium)
         self._waveform = WaveformWidget(self)
         self._waveform.hide()
-        self._geometry_anim = QVariantAnimation(self)
-        self._geometry_anim.valueChanged.connect(self._apply_animated_geometry)
         self._done_timer = QTimer(self)
         self._done_timer.setSingleShot(True)
         self._done_timer.timeout.connect(lambda: self.set_state(PillState.IDLE))
         self._ellipsis_timer = QTimer(self)
-        self._ellipsis_timer.setInterval(600)
+        self._ellipsis_timer.setInterval(240)
         self._ellipsis_timer.timeout.connect(self._tick_ellipsis)
         self._ellipsis_index = 0
-        self._ellipsis_frames = ["", ".", "..", "..."]
+        self._ellipsis_frames = (0, 1, 2, 1)
         self._position_on_screen(self.STATE_WIDTHS[PillState.IDLE])
         self._sync_waveform_geometry()
         self._update_accessibility()
@@ -163,6 +160,7 @@ class PillOverlay(QWidget):
         self._ellipsis_timer.stop()
         self._text_opacity = 1.0
         self._waveform.stop()
+        self._audio_level = 0.0
         self._waveform.set_active(state == PillState.RECORDING)
         self._waveform.set_bar_opacity(1.0 if state == PillState.RECORDING else 0.0)
         self._waveform.setVisible(state == PillState.RECORDING)
@@ -185,27 +183,18 @@ class PillOverlay(QWidget):
             self._partial_text = ""
             self._outcome = None
         self._update_accessibility()
-        self._animate_width(self.STATE_WIDTHS[state])
+        self._position_on_screen(self._content_width())
         self.update()
 
         if state == PillState.IDLE and not self._idle_visible:
             self.hide()
 
-    def _animate_width(self, width):
-        self._geometry_anim.stop()
-        target = self._target_rect(width)
-        if self._reduced_motion or not self.isVisible():
-            self.setGeometry(target)
-            return
-        self._geometry_anim.setStartValue(self.geometry())
-        self._geometry_anim.setEndValue(target)
-        self._geometry_anim.setDuration(160)
-        self._geometry_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._geometry_anim.start()
-
-    def _apply_animated_geometry(self, value):
-        if isinstance(value, QRect):
-            self.setGeometry(value)
+    def _content_width(self):
+        width = self.STATE_WIDTHS[self._state]
+        if self._state in (PillState.DONE, PillState.ERROR):
+            text = self._outcome_text if self._state == PillState.DONE else self._partial_text
+            width = max(width, QFontMetrics(self._font).horizontalAdvance(text) + 32)
+        return width
 
     def _tick_ellipsis(self):
         self._ellipsis_index = (self._ellipsis_index + 1) % 4
@@ -214,10 +203,9 @@ class PillOverlay(QWidget):
     def set_reduced_motion(self, enabled):
         self._reduced_motion = bool(enabled)
         if enabled:
-            self._geometry_anim.stop()
             self._waveform.stop()
             self._ellipsis_timer.stop()
-            self._position_on_screen(self.STATE_WIDTHS[self._state])
+            self._position_on_screen(self._content_width())
         elif self._state == PillState.RECORDING:
             self._waveform.start()
         self.update()
@@ -226,7 +214,7 @@ class PillOverlay(QWidget):
         if self._state == PillState.IDLE and not self._idle_visible:
             self.hide()
             return
-        self._position_on_screen(self.STATE_WIDTHS[self._state])
+        self._position_on_screen(self._content_width())
         self.setWindowOpacity(1.0)
         self.show()
 
@@ -239,7 +227,6 @@ class PillOverlay(QWidget):
                 self.hide_overlay()
 
     def hide_overlay(self):
-        self._geometry_anim.stop()
         self._waveform.stop()
         self._ellipsis_timer.stop()
         self._done_timer.stop()
@@ -299,10 +286,27 @@ class PillOverlay(QWidget):
             draw_recording_controls(painter, self.width(), self.height())
             return
         if self._state == PillState.IDLE:
-            text = "Dictate"
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#B8ACFF"))
+            for i, height in enumerate((4, 8, 14, 9, 5)):
+                painter.drawRoundedRect(
+                    self.width() // 2 + (i - 2) * 5 - 1,
+                    (self.height() - height) // 2,
+                    3,
+                    height,
+                    1.5,
+                    1.5,
+                )
+            return
         elif self._state in (PillState.TRANSCRIBING, PillState.PROCESSING):
-            text = "Transcribing" if self._state == PillState.TRANSCRIBING else "Refining"
-            text += self._ellipsis_frames[self._ellipsis_index]
+            painter.setPen(Qt.PenStyle.NoPen)
+            for i in range(3):
+                active = self._reduced_motion or self._ellipsis_frames[self._ellipsis_index] == i
+                painter.setBrush(QColor("#D7CFFF" if active else "#716B91"))
+                painter.drawEllipse(
+                    QPointF(self.width() / 2 + 8 * (i - 1), self.height() / 2), 2, 2
+                )
+            return
         elif self._state == PillState.DONE:
             text, color = self._outcome_text, self.DONE_TEXT_COLOR
         else:
@@ -333,7 +337,7 @@ class PillOverlay(QWidget):
             detail = "Escape cancels. Use Stop to finish speaking. Drag to reposition."
         if self._outcome is not None and self._state in (PillState.DONE, PillState.ERROR):
             detail = OUTCOME_PRESENTATION[self._outcome][1]
-            if self._state == PillState.ERROR:
+            if self._state == PillState.ERROR and self._outcome != PillOutcome.INSERTION_FAILURE:
                 detail += " Click to open Hub."
         self.setAccessibleName(f"Rota Bar - {labels[self._state]} - {mode}")
         self.setAccessibleDescription(detail)
@@ -345,8 +349,9 @@ class PillOverlay(QWidget):
 
     def set_text_font(self, family, pixel_size):
         self._font = QFont(str(family))
-        self._font.setPixelSize(max(12, min(18, int(pixel_size))))
+        self._font.setPixelSize(max(12, min(15, int(pixel_size))))
         self._font.setWeight(QFont.Weight.Medium)
+        self._position_on_screen(self._content_width())
         self.update()
 
     def get_outcome(self):
@@ -355,7 +360,12 @@ class PillOverlay(QWidget):
     def show_outcome(self, outcome: PillOutcome, message: str | None = None):
         self._outcome = PillOutcome(outcome)
         label, _ = OUTCOME_PRESENTATION[self._outcome]
-        if self._outcome in (PillOutcome.INSERTED, PillOutcome.CANCELLED, PillOutcome.NO_SPEECH):
+        if self._outcome in (
+            PillOutcome.INSERTED,
+            PillOutcome.PASTE_SENT,
+            PillOutcome.CANCELLED,
+            PillOutcome.NO_SPEECH,
+        ):
             self._outcome_text = message or label
             self.set_state(PillState.DONE)
         else:
@@ -367,7 +377,11 @@ class PillOverlay(QWidget):
         self.show_overlay()
 
     def show_success(self, message="Inserted"):
-        known = {"cancelled": PillOutcome.CANCELLED, "no speech detected": PillOutcome.NO_SPEECH}
+        known = {
+            "cancelled": PillOutcome.CANCELLED,
+            "no speech detected": PillOutcome.NO_SPEECH,
+            "sent": PillOutcome.PASTE_SENT,
+        }
         self.show_outcome(known.get(message.lower(), PillOutcome.INSERTED), message)
 
     def show_error(self, message="Check Hub", outcome: PillOutcome | None = None):
@@ -376,6 +390,7 @@ class PillOverlay(QWidget):
         known = {
             "saved - open hub": PillOutcome.INSERTION_FAILURE,
             "saved · open hub": PillOutcome.INSERTION_FAILURE,
+            "couldn't paste · copy": PillOutcome.INSERTION_FAILURE,
             "microphone unavailable": PillOutcome.MIC_UNAVAILABLE,
             "no mic detected": PillOutcome.MIC_UNAVAILABLE,
             "permission needed": PillOutcome.PERMISSION_REQUIRED,

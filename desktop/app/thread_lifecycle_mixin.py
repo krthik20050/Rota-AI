@@ -110,10 +110,6 @@ class ThreadLifecycleMixin:
             return True
 
         logger.warning("processor_thread_cancel_timeout", correlation_id=session.id, reason=reason)
-        thread.terminate()
-        if not thread.wait(1000):
-            logger.critical(
-                "processor_thread_force_terminate_failed", correlation_id=session.id, reason=reason
-            )
-            return False
-        return True
+        # Inference stops its disposable child while this thread unwinds.
+        # Never kill the thread that may be committing user data.
+        return False

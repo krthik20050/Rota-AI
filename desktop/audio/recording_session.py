@@ -22,8 +22,14 @@ class RecordingSession:
     field_info: dict[str, Any] | None = None
     raw_text: str = ""
     cleaned_text: str = ""
+    ai_cleaned: bool = False
     app_context: Any | None = None  # AppContext captured at recording start
     stop_event: threading.Event = field(default_factory=threading.Event)
+    writing_mode: str | None = None
+    ai_provider: str | None = None
+    stop_requested_at: float | None = None  # time.perf_counter(), not wall-clock time
+    recovery_id: str | None = None
+    recovery_saved: bool = False
 
     def mark_stopped(self) -> None:
         self.stop_time = time.time()

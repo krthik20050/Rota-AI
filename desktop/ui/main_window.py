@@ -187,7 +187,7 @@ class MainWindow(QWidget):
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(18, 0, 10, 0)
         lay.setSpacing(0)
-        title = QLabel("Rota  /  Voice workspace")
+        title = QLabel("Rota   /   Dictation")
         title.setObjectName("ShortcutHint")
         lay.addWidget(title)
         lay.addStretch()
@@ -272,7 +272,7 @@ class MainWindow(QWidget):
         lay.addWidget(self._status_pill)
         lay.addSpacing(28)
 
-        group = QLabel("WORKSPACE")
+        group = QLabel("LIBRARY")
         group.setObjectName("NavGroup")
         lay.addWidget(group)
         for key, title in [
@@ -309,10 +309,6 @@ class MainWindow(QWidget):
         help_btn.setObjectName("TextButton")
         help_btn.clicked.connect(self._show_help)
         lay.addWidget(help_btn)
-        note = QLabel("Close the Hub. Keep your flow.")
-        note.setWordWrap(True)
-        note.setObjectName("ShortcutHint")
-        lay.addWidget(note)
 
         return sidebar
 
@@ -398,7 +394,7 @@ class MainWindow(QWidget):
         text, color = states.get(state, ("● Ready", CLR_ACCENT))
         self._status_pill.setText(text)
         self._status_pill.setStyleSheet(
-            f"color: {color}; font-size: 14px; font-weight: 600; background: transparent;"
+            "color: #99EBD6; font-size: 12px; font-weight: 600; background: transparent;"
         )
         self.home_page.update_status(text, color)
 

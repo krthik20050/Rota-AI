@@ -37,6 +37,7 @@ class RotaTrayIcon(QSystemTrayIcon):
         self.menu.addAction(self.open_action)
         self.dictate_action = self.menu.addAction("Start dictation")
         self.history_action = self.menu.addAction("History")
+        self.copy_latest_action = self.menu.addAction("Copy last dictation")
 
         self.settings_action = QAction("Settings")
         self.menu.addAction(self.settings_action)

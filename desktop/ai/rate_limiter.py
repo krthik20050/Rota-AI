@@ -6,7 +6,7 @@ import time
 _MAX_TRANSCRIPT_LENGTH = 100000  # chars — raised from 10000 to match _MAX_INJECT_LENGTH
 # so long dictations (>10K chars) still get AI cleanup instead of silently
 # falling back to rule-based cleaning. 100K chars ≈ 15-20 min of speech.
-_MAX_PERSONAL_TERMS = 50  # cap personal dictionary terms sent to LLM
+_MAX_PERSONAL_TERMS = 25  # cap personal dictionary terms sent to LLM to reduce prompt tokens
 _MAX_SYSTEM_PROMPT_LENGTH = 12000  # chars — prevent prompt overflow
 
 # SECURITY: Patterns that indicate prompt injection attempts
@@ -21,7 +21,7 @@ _INJECTION_PATTERNS = [
         re.I,
     ),
     re.compile(r"(?:you\s+are\s+now|act\s+as|pretend\s+to\s+be|roleplay\s+as)", re.I),
-    re.compile(r"(?:jailbreak|DAN|developer\s+mode|sudo|root\s+access)", re.I),
+    re.compile(r"(?:jailbreak|\bDAN\b|developer\s+mode|sudo|root\s+access)", re.I),
 ]
 
 

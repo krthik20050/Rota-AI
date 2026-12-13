@@ -165,7 +165,7 @@ def test_ai_processor_initialization():
     assert processor.ollama_model == "llama3.2:1b"
     assert processor.ollama_url == "http://localhost:11434"
     assert processor.active_backend == "groq"
-    assert processor.model == "llama-3.3-70b-versatile"
+    assert processor.model == "qwen/qwen3.8-27b"
 
 
 @patch.dict(os.environ, {"GROQ_API_KEY": "fake-groq-key", "GEMINI_API_KEY": "fake-gemini-key"})
@@ -198,9 +198,9 @@ def test_ai_processor_gemini_is_default():
 
 @patch.dict(os.environ, {"GROQ_API_KEY": "fake-groq-key", "GEMINI_API_KEY": "fake-gemini-key"})
 def test_ai_processor_auto_provider():
-    """Auto mode should prefer Gemini when both keys are available."""
+    """Auto mode should prefer Groq when both keys are available."""
     processor = AIProcessor(ai_provider="auto")
-    assert processor.active_backend == "gemini"
+    assert processor.active_backend == "groq"
 
 
 @patch.dict(os.environ, {"GROQ_API_KEY": "fake-groq-key"})
@@ -217,7 +217,7 @@ def test_groq_process_success(mock_groq_class):
     assert result == "Polished text from Groq"
 
 
-@patch.dict(os.environ, {"GROQ_API_KEY": "fake-groq-key"})
+@patch.dict(os.environ, {"GROQ_API_KEY": "fake-groq-key", "GEMINI_API_KEY": ""})
 @patch("ai.ai_processor.Groq")
 def test_groq_process_fallback_to_8b(mock_groq_class):
     mock_client = MagicMock()
@@ -334,3 +334,88 @@ def test_command_detection():
     mode, text = processor.detect_command("just regular text nothing special")
     assert mode == ""
     assert text == "just regular text nothing special"
+
+
+def test_explicit_list_cleanup():
+    from ai.text_utils import _format_explicit_list
+
+    assert _format_explicit_list("We need three items: a cup, a pen, and a bag.") == (
+        "We need three items:\n• a cup\n• a pen\n• a bag"
+    )
+    assert _format_explicit_list("1. First open it,  \n2. Second check it,\n3. Third save it.") == (
+        "1. Open it\n2. Check it\n3. Save it."
+    )
+    prose = "I ate, walked and slept."
+    assert _format_explicit_list(prose) == prose
+
+
+def test_short_prompt_uses_ai_without_answering():
+    processor = AIProcessor(ai_provider="auto")
+    with (
+        patch.object(processor, "_backend_for", return_value="groq"),
+        patch.object(processor, "_cloud_cascade", return_value="Are you ready?") as cleanup,
+    ):
+        assert (
+            processor.process_text(
+                "are you ready",
+                app_context=FakeAppContext(category="prompt"),
+                persist_learning=False,
+            )
+            == "Are you ready?"
+        )
+        cleanup.assert_called_once()
+        assert processor.last_learnable_result == "Are you ready?"
+
+
+def test_shopping_list_without_count_and_ordinary_sentences():
+    from ai.text_utils import _format_explicit_list
+
+    intro = "I need to buy these things for my sister"
+    for sep in (". ", ", ", ": "):
+        assert _format_explicit_list(intro + sep + "A scarf, a pen, a bag and shoes.") == (
+            intro + ":\n• A scarf\n• a pen\n• a bag\n• shoes"
+        )
+    assert _format_explicit_list(
+        "Things that I need to buy for my sister: a laptop, an iPhone, a toy car, a notebook, and a new sunset lamp."
+    ) == (
+        "Things that I need to buy for my sister:\n"
+        "• a laptop\n• an iPhone\n• a toy car\n• a notebook\n• a new sunset lamp"
+    )
+    assert (
+        _format_explicit_list(
+            "First, check the invoice. Second, call the supplier. Third, email the receipt."
+        )
+        == "1. Check the invoice.\n2. Call the supplier.\n3. Email the receipt."
+    )
+    assert (
+        _format_explicit_list(
+            "• First, open the terminal.\n• Second, pull main.\n• Third, run tests.\n• Fourth, push the fix."
+        )
+        == "1. Open the terminal.\n2. Pull main.\n3. Run tests.\n4. Push the fix."
+    )
+    for prose in (
+        intro + ".",
+        "I need to buy a ticket for tomorrow.",
+        "I saw my sister, waved, and left.",
+        "Please buy bread and butter.",
+    ):
+        assert _format_explicit_list(prose) == prose
+
+
+@patch.dict(os.environ, {"GEMINI_API_KEY": "fake-gemini-key"})
+def test_gemini_uses_persistent_keep_alive_client():
+    processor = AIProcessor(ai_provider="gemini")
+    mock_client = MagicMock()
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "candidates": [{"content": {"parts": [{"text": "Clean persistent reply."}]}}]
+    }
+    mock_client.post.return_value = mock_resp
+    processor._gemini_client = mock_client
+
+    result = processor.process_text("clean persistent reply please test this now")
+    assert result == "Clean persistent reply."
+    mock_client.post.assert_called_once()
+    # Same client instance is reused across calls (no per-call TLS rebuild)
+    assert processor._get_gemini_client() is mock_client

@@ -759,3 +759,28 @@ class TestDebugWindow:
         assert len(start_calls) == 1
         win.stop_button.click()
         assert len(stop_calls) == 1
+
+
+def test_bar_tracks_microphone_history_and_honors_reduced_motion(monkeypatch):
+    _ensure_app()
+    from ui.overlay.pill_overlay import PillOverlay, PillState
+
+    monkeypatch.setattr("ui.overlay.pill_overlay.play_haptic", lambda *_: None)
+    bar = PillOverlay()
+    bar.show_overlay()
+    try:
+        bar.set_state(PillState.RECORDING)
+        wave = bar._waveform
+        assert wave._timer.isActive()
+        for rms in (0, 0.08, 0.03, 0.01, 0.04, 0.02, 0):
+            bar.on_audio_level(rms)
+            wave._tick()
+        assert max(wave._display) > min(wave._display)
+        bar.set_reduced_motion(True)
+        assert not wave._timer.isActive()
+        assert max(wave._display) == wave.MIN_H
+        bar.set_state(PillState.IDLE)
+        assert wave.isHidden()
+    finally:
+        bar.hide_overlay()
+        bar.deleteLater()

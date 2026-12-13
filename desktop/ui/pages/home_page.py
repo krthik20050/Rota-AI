@@ -1,9 +1,32 @@
 """Activation-first Home. No audio or model work runs on this page."""
 
-from PySide6.QtCore import Qt, Signal
+import math
+
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QScrollArea, QTextEdit, QVBoxLayout, QWidget
 
 from ui.components.hub import button, label, section
+from ui.components.recovery_panel import RecoveryPanel
+
+
+class VoiceMark(QWidget):
+    """Sound envelope beside the dictation shortcut."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(156, 48)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            for i in range(31):
+                envelope = math.sin(math.pi * i / 30)
+                h = 3 + envelope * (10 + 30 * abs(math.sin(i * 0.49) * math.cos(i * 0.21)))
+                painter.setBrush(QColor(90 + i * 2, 67 + i * 3, 206 + i))
+                painter.drawRoundedRect(QRectF(5 * i, 24 - h / 2, 3, h), 1.5, 1.5)
 
 
 class HomePage(QWidget):
@@ -19,6 +42,7 @@ class HomePage(QWidget):
         self._config = config
         self._recording = False
         self._enabled = True
+        self._practice_chosen = False
         self._build_ui()
 
     def _build_ui(self):
@@ -31,48 +55,41 @@ class HomePage(QWidget):
         content.setObjectName("PageContent")
         layout = QVBoxLayout(content)
         layout.setContentsMargins(40, 32, 40, 32)
-        layout.setSpacing(24)
-        layout.addWidget(label("Your voice, at your cursor.", "PageTitle"))
-        layout.addWidget(
-            label("Speak in the app you're already using. Rota takes care of the typing.")
-        )
+        layout.setSpacing(17)
+        layout.addWidget(label("Voice typing", "PageTitle"))
+        self.recovery_panel = RecoveryPanel()
+        layout.addWidget(self.recovery_panel)
         activation, body = section()
         activation.setObjectName("ActivationSection")
         self._status_compact = label("Checking readiness…", "StatusIndicator")
         body.addWidget(self._status_compact)
-        body.addWidget(label("A little less typing.", "SectionHeading"))
         shortcut_row = QHBoxLayout()
         self.shortcut_label = label("F9", "ShortcutKey")
         self.shortcut_label.setWordWrap(False)
         shortcut_row.addWidget(self.shortcut_label)
         self.mode_label = label("Press to start. Press again to finish.")
         shortcut_row.addWidget(self.mode_label, 1)
+        shortcut_row.addWidget(VoiceMark())
         body.addLayout(shortcut_row)
-        body.addWidget(
-            label(
-                "1  Place your cursor in a text field.\n2  Activate Rota and speak naturally.\n3  Finish speaking. Your text appears there.",
-                "ShortcutHint",
-            )
-        )
         actions = QHBoxLayout()
-        self.start_button = button("Start dictation", self._activate, primary=True)
-        actions.addWidget(self.start_button)
+        self.practice_toggle = button("Practice here")
+        self.practice_toggle.setCheckable(True)
+        self.practice_toggle.toggled.connect(self._toggle_practice)
+        actions.addWidget(self.practice_toggle)
         actions.addWidget(button("Change shortcut", self.settings_requested.emit))
         actions.addStretch()
         body.addLayout(actions)
-        body.addWidget(
-            label(
-                "For another app, use your shortcut or the Rota Bar to keep its text field selected.",
-                "ShortcutHint",
-            )
-        )
+        self.practice_area = QWidget()
+        practice_layout = QVBoxLayout(self.practice_area)
+        practice_layout.setContentsMargins(0, 0, 0, 0)
         self.practice_field = QTextEdit()
-        self.practice_field.setPlaceholderText(
-            "Try a sentence here, or use your shortcut in another app."
-        )
+        self.practice_field.setPlaceholderText("Say a sentence. Your practice text appears here.")
         self.practice_field.setAccessibleName("Practice dictation field")
         self.practice_field.setFixedHeight(72)
-        body.addWidget(self.practice_field)
+        practice_layout.addWidget(self.practice_field)
+        self.start_button = button("Try dictation here", self._activate, primary=True)
+        practice_layout.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignLeft)
+        body.addWidget(self.practice_area)
         layout.addWidget(activation)
         self.notice, notice_layout = section()
         self.notice.setObjectName("InlineNotice")
@@ -82,11 +99,12 @@ class HomePage(QWidget):
         self.notice.hide()
         layout.addWidget(self.notice)
         heading = QHBoxLayout()
-        heading.addWidget(label("Recent dictations", "SectionHeading"))
+        heading.addWidget(label("Last dictation", "SectionHeading"))
         heading.addStretch()
         heading.addWidget(button("View history", self.history_requested.emit))
         layout.addLayout(heading)
         self.recent_text = label("Your first dictation will appear here. Try a short sentence.")
+        self.recent_text.setObjectName("LatestText")
         self.recent_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.recent_text)
         self.copy_button = button("Copy latest", self._copy_latest)
@@ -98,6 +116,12 @@ class HomePage(QWidget):
         scroll.setWidget(content)
         root.addWidget(scroll)
         self.refresh_config()
+        self.refresh_history()
+
+    def _toggle_practice(self, visible):
+        self._practice_chosen = True
+        self.practice_area.setVisible(visible)
+        self.practice_toggle.setText("Hide practice" if visible else "Practice here")
 
     def refresh_config(self):
         hotkey = self._config.get("hotkey", "f9") if self._config else "f9"
@@ -110,6 +134,7 @@ class HomePage(QWidget):
         )
 
     def _activate(self):
+        self._practice_chosen = True
         if not self._recording:
             self.practice_field.setFocus()
         (self.stop_requested if self._recording else self.start_requested).emit()
@@ -119,7 +144,7 @@ class HomePage(QWidget):
         self._status_compact.setStyleSheet(f"color: {color}; font-weight: 600;")
         self._recording = "Recording" in text or "Listening" in text
         processing = "Processing" in text or "Transcribing" in text
-        self.start_button.setText("Finish dictation" if self._recording else "Start dictation")
+        self.start_button.setText("Finish practice" if self._recording else "Try dictation here")
         self.start_button.setEnabled(self._enabled and not processing)
 
     def set_notice(self, text):
@@ -130,6 +155,8 @@ class HomePage(QWidget):
         self._enabled = enabled
         self.start_button.setEnabled(enabled)
         self.start_button.setToolTip(reason if not enabled else "Start recording in Rota")
+        if enabled and self.notice_text.text() == "The speech model is loading.":
+            self.set_notice("")
         if not enabled and reason:
             self.set_notice(reason)
 
@@ -142,6 +169,12 @@ class HomePage(QWidget):
             else "Your first dictation will appear here. Try a short sentence."
         )
         self.copy_button.setVisible(bool(self._latest))
+        if not self._practice_chosen:
+            self.practice_toggle.blockSignals(True)
+            self.practice_toggle.setChecked(not entries)
+            self.practice_toggle.blockSignals(False)
+            self.practice_area.setVisible(not entries)
+            self.practice_toggle.setText("Hide practice" if not entries else "Practice here")
 
     def _copy_latest(self):
         from PySide6.QtCore import QTimer

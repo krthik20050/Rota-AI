@@ -203,6 +203,7 @@ class HotkeyHandler:
         self._started_this_press = False
         self._lock = threading.Lock()
         self._listener = None
+        self._tab_consumed = False
         self._press_hook = None
         self._release_hook = None
         self._held_mods: set = set()  # currently held modifier names
@@ -457,6 +458,27 @@ class HotkeyHandler:
             if self.error_callback:
                 self.error_callback(exc)
 
+    def _filter_windows_tab(self, message, data):
+        # Pynput filters run before normal key callbacks. Consume only an
+        # unmodified Tab assigned to dictation, including repeats and key-up.
+        if self.hotkey != "tab" or data.vkCode != 9:
+            return True
+        import ctypes
+
+        if message in (0x100, 0x104):
+            if not self._tab_consumed:
+                modifiers = (0x10, 0x11, 0x12, 0x5B, 0x5C)
+                if any(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000 for vk in modifiers):
+                    return False  # Forward to Windows without triggering dictation.
+                self._tab_consumed = True
+                self._handle_press()
+        elif self._tab_consumed:
+            self._tab_consumed = False
+            self._handle_release()
+        else:
+            return False
+        self._listener.suppress_event()
+
     def start_listening(self):
         """Starts listening for the global hotkey."""
         self.stop_listening()
@@ -465,6 +487,7 @@ class HotkeyHandler:
         if pynput_keyboard is not None:
             try:
                 self._listener = pynput_keyboard.Listener(
+                    win32_event_filter=self._filter_windows_tab,
                     on_press=self._on_pynput_press,
                     on_release=self._on_pynput_release,
                 )
