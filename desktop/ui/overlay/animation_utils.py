@@ -227,9 +227,9 @@ def draw_centered_text(
     painter.setFont(font)
     painter.setPen(color)
     metrics = QFontMetricsF(font)
-    text_rect = metrics.boundingRect(text)
-    x = (width - text_rect.width()) / 2.0
-    y = (height + metrics.ascent() - metrics.descent()) / 2.0
+    ink = metrics.tightBoundingRect(text)
+    x = width / 2.0 - ink.center().x()
+    y = height / 2.0 - ink.center().y()
     painter.drawText(QPointF(x, y), text)
     painter.restore()
 

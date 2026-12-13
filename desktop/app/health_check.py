@@ -63,15 +63,9 @@ class StartupHealthChecker:
 
     def _run_and_callback(self, on_complete: Callable[[HealthCheckReport], None]) -> None:
         report = self.run()
-        try:
-            # If running within a Qt app, ensure callback is posted to the
-            # Qt main thread to avoid race conditions with UI state.
-            from PySide6.QtCore import QTimer
-
-            QTimer.singleShot(0, lambda: on_complete(report))
-        except Exception:
-            # Fallback: call directly
-            on_complete(report)
+        # The caller supplies a thread-safe dispatch (a Qt signal for the Hub).
+        # A static singleShot here has no worker event loop and can lose results.
+        on_complete(report)
 
     def run(self) -> HealthCheckReport:
         checks = [
@@ -153,14 +147,14 @@ class StartupHealthChecker:
             )
 
     def _check_model_availability(self) -> HealthCheckItem:
-        # IMPORTANT: Do NOT load ctranslate2/WhisperModel here.
-        # Concurrent model instantiation from multiple threads corrupts the MKL
-        # heap and causes STATUS_FATAL_USER_CALLBACK_EXCEPTION (-1073740771).
-        # The real model load happens in TranscriberLoadThread — errors from that
-        # are surfaced via _on_transcriber_load_error.
+        # Native libraries belong to the inference child. The loader signals
+        # actual readiness after model preparation succeeds.
+        from importlib.util import find_spec
+
         started = time.perf_counter()
         try:
-            import faster_whisper  # noqa: F401 — just verify the package is installed
+            if find_spec("faster_whisper") is None:
+                raise ImportError("faster_whisper")
 
             _VALID_SIZES = {
                 "tiny",
@@ -185,7 +179,7 @@ class StartupHealthChecker:
             return HealthCheckItem(
                 name="model_availability",
                 status="ok",
-                message=f"Whisper model '{self.model_size}' configured — loading in background",
+                message=f"Whisper model '{self.model_size}' configured",
                 duration_ms=(time.perf_counter() - started) * 1000.0,
             )
         except ImportError:
@@ -305,9 +299,8 @@ class StartupHealthChecker:
 
         # Determine session type
         on_x11 = bool(os.environ.get("DISPLAY"))
-        on_wayland = (
-            os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
-            or bool(os.environ.get("WAYLAND_DISPLAY"))
+        on_wayland = os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(
+            os.environ.get("WAYLAND_DISPLAY")
         )
         session_type = "wayland" if on_wayland else "x11" if on_x11 else "unknown"
 

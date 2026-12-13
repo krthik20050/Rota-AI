@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ── Windows Build ──────────────────────────────────────────────────────────
+  # â”€â”€ Windows Build â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   build-windows:
     runs-on: windows-2025
     permissions:
@@ -69,6 +69,22 @@ jobs:
           python -m pytest desktop/tests/test_flow_layout_lifetime.py desktop/tests/test_ui_render.py desktop/tests/test_instance_guard.py -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Bundle the verified English speech model
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "base.en"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $base = "https://huggingface.co/Systran/faster-whisper-base.en/resolve/3d3d5dee26484f91867d81cb899cfcf72b96be6c"
+          foreach ($record in Get-Content scripts/base.en.sha256) {
+            $expected, $name = $record.Split("  ", [StringSplitOptions]::RemoveEmptyEntries)
+            $path = Join-Path $dir $name
+            curl.exe -fsSL --retry 4 "$base/$name" -o $path
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $path).Hash -ne $expected) {
+              throw "Missing or corrupt speech model file $name"
+            }
+          }
+          "ROTA_BASE_EN_DIR=$dir" >> $env:GITHUB_ENV
+
       - name: Build RotaAI.exe
         shell: pwsh
         run: |
@@ -77,6 +93,10 @@ jobs:
           Write-Host "Exists: $(Test-Path $specPath)"
           Get-ChildItem $env:GITHUB_WORKSPACE -Filter "*.spec"
           python -m PyInstaller $specPath --clean --noconfirm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path "dist/RotaAI/_internal/models/base.en/model.bin")) {
+            throw "Offline speech model missing from Windows package"
+          }
 
       - name: Smoke test packaged app
         shell: pwsh
@@ -155,7 +175,7 @@ jobs:
           path: installer-output/RotaAI-Setup.exe
           retention-days: 30
 
-  # ── Linux Build (AppImage) ────────────────────────────────────────────────
+  # â”€â”€ Linux Build (AppImage) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   build-linux:
     runs-on: ubuntu-24.04
     permissions:
@@ -224,7 +244,7 @@ jobs:
           path: dist/RotaAI.AppImage
           retention-days: 30
 
-  # ── macOS Build (.app zip) ────────────────────────────────────────────────
+  # â”€â”€ macOS Build (.app zip) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   build-macos:
     runs-on: macos-14
     permissions:
@@ -297,7 +317,7 @@ jobs:
           path: dist/RotaAI-macOS.zip
           retention-days: 30
 
-  # ── Create Release ────────────────────────────────────────────────────────
+  # â”€â”€ Create Release â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   # Wait for every platform so successful secondary builds are included.
   # Failed secondary builds do not block the verified Windows installer.
   release:

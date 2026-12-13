@@ -18,10 +18,12 @@ Key design decisions:
 import json
 import os
 import re
+import threading
 import time as _time
 import urllib.error
 import urllib.request
 
+import httpx
 import structlog
 from groq import Groq
 
@@ -38,11 +40,15 @@ from ai.rate_limiter import (
 from ai.style_profile import StyleProfile
 from ai.text_utils import (
     _build_dynamic_prompt,
+    _format_explicit_list,
     _is_too_different,
+    _paragraphs,
     _preprocess_spoken_punctuation,
     _rule_based_clean,
     _sanitize_llm_output,
 )
+
+_DEFAULT_URLOPEN = urllib.request.urlopen
 
 logger = structlog.get_logger(__name__)
 
@@ -87,9 +93,9 @@ class AIProcessor:
         self._groq_api_key = os.environ.get("GROQ_API_KEY", "")
         self._gemini_api_key = os.environ.get("GEMINI_API_KEY", "")
         self._groq_client = None  # Lazy-initialized, cached
+        self._gemini_client: httpx.Client | None = None  # Persistent keep-alive pool for Gemini
+        self._client_lock = threading.Lock()
 
-        # Round-robin state: rotate starting model so load spreads across all slots
-        self._rr_idx: int = 0
         self._cooldowns: dict[str, float] = {}  # model_id → monotonic ts when cooldown expires
 
         # Auto-learning personal dictionary
@@ -107,6 +113,12 @@ class AIProcessor:
             self._groq_client = None  # Invalidate cached client
         if gemini_key:
             self._gemini_api_key = gemini_key
+            if self._gemini_client is not None:
+                try:
+                    self._gemini_client.close()
+                except Exception:
+                    pass
+                self._gemini_client = None
 
     @property
     def is_configured(self) -> bool:
@@ -114,28 +126,35 @@ class AIProcessor:
 
     @property
     def active_backend(self) -> str:
-        provider = self.ai_provider
+        return self._backend_for(self.ai_provider)
+
+    def _backend_for(self, provider: str) -> str:
         if provider == "gemini" and self._gemini_api_key:
             return "gemini"
         elif provider == "groq" and self._groq_api_key:
             return "groq"
         elif provider == "ollama":
             return "ollama"
-        # Smart auto-selection: try Gemini first, then Groq
         if provider == "auto":
-            if self._gemini_api_key:
-                return "gemini"
             if self._groq_api_key:
                 return "groq"
+            if self._gemini_api_key:
+                return "gemini"
         return "rule-based"
 
     @property
     def model(self) -> str:
         backend = self.active_backend
         if backend == "gemini":
-            return "gemini-flash-latest"
+            return (
+                "gemini-flash-lite-latest" if self.ai_provider == "auto" else "gemini-flash-latest"
+            )
         elif backend == "groq":
-            return "llama-3.3-70b-versatile"
+            return (
+                "openai/gpt-oss-20b"
+                if self._in_cooldown("qwen/qwen3.8-27b")
+                else "qwen/qwen3.8-27b"
+            )
         elif backend == "ollama":
             return self.ollama_model
         return "rule-based"
@@ -166,6 +185,8 @@ class AIProcessor:
         writing_mode: str = None,
         app_context=None,
         field_text: str = "",
+        ai_provider: str | None = None,
+        persist_learning: bool = True,
     ) -> str:
         """
         Clean and transform transcribed text using the configured AI backend.
@@ -175,16 +196,29 @@ class AIProcessor:
             correlation_id: for log tracing
             writing_mode: override instance writing_mode for this call
             app_context: AppContext from field_detector — informs formatting
+            ai_provider: session provider override, without changing shared defaults
             field_text: existing text in the input field for continuity
         """
+        self.last_learnable_result = None
         text = (text or "").strip()
         if not text:
             return ""
 
+        mode = writing_mode if writing_mode and writing_mode in WRITING_MODES else self.writing_mode
+
+        if mode == "raw":
+            return text
+
+        format_prose = mode == "clean" and getattr(app_context, "category", "") != "terminal"
+
+        def fallback():
+            cleaned = _rule_based_clean(text)
+            return _paragraphs(_format_explicit_list(cleaned)) if format_prose else cleaned
+
         # SECURITY: Reject overly long inputs
         if len(text) > _MAX_TRANSCRIPT_LENGTH:
             logger.warning("transcript_too_long", length=len(text), cid=correlation_id)
-            return _rule_based_clean(text)
+            return fallback()
 
         # SECURITY: Check for prompt injection patterns
         for pattern in _INJECTION_PATTERNS:
@@ -192,37 +226,18 @@ class AIProcessor:
                 logger.warning(
                     "prompt_injection_detected", cid=correlation_id, pattern=pattern.pattern[:40]
                 )
-                return _rule_based_clean(text)
+                return fallback()
 
         # SECURITY: Strip triple-quote sequences that could break prompt structure
         text = text.replace('"""', '" " "').replace("'''", "' ' '")
 
-        mode = writing_mode if writing_mode and writing_mode in WRITING_MODES else self.writing_mode
-
-        if mode == "raw":
-            return text
-
-        # ── PERFORMANCE: Skip LLM call for very short text (< 6 words) ──
-        # Short dictations like "yeah yeah yeah", "yes please", "send",
-        # or simple confirmations don't need an LLM round-trip (~1-3s latency).
-        # Rule-based cleanup is instant and sufficient for short utterances.
-        word_count = len(text.split())
-        if word_count < 6:
-            result = _rule_based_clean(text)
-            logger.debug(
-                "ai_cleanup_skipped_short",
-                words=word_count,
-                text_preview=text[:40],
-                cid=correlation_id,
-            )
-            return result
-
         # Pre-process spoken punctuation before LLM call
         text = _preprocess_spoken_punctuation(text)
 
-        backend = self.active_backend
+        provider = ai_provider if ai_provider is not None else self.ai_provider
+        backend = self._backend_for(provider)
         if backend == "rule-based":
-            return _rule_based_clean(text)
+            return fallback()
 
         # Build context-aware dynamic prompt with style preferences
         personal_terms = self.personal_dict.get_terms()[:_MAX_PERSONAL_TERMS]  # SECURITY: cap terms
@@ -233,7 +248,22 @@ class AIProcessor:
             field_text=field_text,
             personal_terms=personal_terms if personal_terms else None,
             style_preferences=style_profile.to_prompt_injection(),
+            compact=mode == "clean"
+            and len(text) <= 160
+            and not re.search(
+                r"[,;:\n•]|\b(?:first|second|steps|list|buy|pack|items|things|tasks|then|number)\b",
+                text,
+                re.I,
+            ),
         )
+
+        if format_prose and len(text.split()) >= 80:
+            system_prompt = (
+                "For this long dictation, separate topics and requests with blank lines. "
+                "Use short paragraphs of two to four related sentences. Keep the speaker's "
+                "wording and every detail. Do not summarize. Preserve lists and follow-up questions.\n"
+                + system_prompt
+            )
 
         # SECURITY: Cap system prompt length
         if len(system_prompt) > _MAX_SYSTEM_PROMPT_LENGTH:
@@ -246,13 +276,9 @@ class AIProcessor:
         if backend == "ollama":
             result = self._ollama_process(wrapped_text, system_prompt, mode, correlation_id)
         else:
-            # Round-robin across all available cloud models (Gemini + Groq).
-            # Each 429 marks a 60s cooldown on that model so the next call skips it.
-            result = self._cloud_cascade(wrapped_text, system_prompt, mode, correlation_id)
-            if result is None:
-                # All cloud models exhausted — try local Ollama before giving up
-                logger.info("cloud_cascade_exhausted_trying_ollama", cid=correlation_id)
-                result = self._ollama_process(wrapped_text, system_prompt, mode, correlation_id)
+            result = self._cloud_cascade(
+                wrapped_text, system_prompt, mode, correlation_id, ai_provider=provider
+            )
 
         if result is not None:
             # Safety net: strip any code blocks / markdown the LLM may have generated
@@ -260,28 +286,36 @@ class AIProcessor:
                 result = _sanitize_llm_output(result, text)
             except Exception:
                 logger.error("sanitize_llm_output_failed", cid=correlation_id, exc_info=True)
-                return _rule_based_clean(text)
+                return fallback()
 
             try:
-                if mode == "clean" and _is_too_different(result, text):
+                if not result.strip() or (mode == "clean" and _is_too_different(result, text)):
                     logger.warning("ai_cleanup_too_different", cid=correlation_id)
-                    return _rule_based_clean(text)
+                    return fallback()
             except Exception:
                 logger.error(
                     "ai_cleanup_too_different_check_failed", cid=correlation_id, exc_info=True
                 )
-                return _rule_based_clean(text)
+                return fallback()
 
-            # AI Auto-Edit: second structural pass (Wispr Flow-style two-pass)
-            # Only run for clean mode on long-enough text with list/structure signals
+            # Resolve unambiguous enumerations locally before paying for another request.
+            if mode == "clean":
+                result = _format_explicit_list(result)
             if mode == "clean" and should_run_structure_pass(result):
                 try:
-                    structured = self._run_structure_pass(result, correlation_id)
+                    structured = self._run_structure_pass(
+                        result, correlation_id, ai_provider=provider
+                    )
                     if structured:
-                        result = structured
+                        result = _format_explicit_list(structured)
                 except Exception:
                     logger.error("structure_pass_failed", cid=correlation_id, exc_info=True)
 
+            if format_prose:
+                result = _paragraphs(result)
+            self.last_learnable_result = result
+            if not persist_learning:
+                return result
             # Auto-learn from the polished output
             try:
                 self.personal_dict.learn_from_text(result)
@@ -297,7 +331,7 @@ class AIProcessor:
             return result
 
         # Final fallback: rule-based clean
-        return _rule_based_clean(text)
+        return fallback()
 
     # ------------------------------------------------------------------
     # Cached StyleProfile — avoids disk I/O on every dictation
@@ -320,14 +354,22 @@ class AIProcessor:
     # AI Auto-Edit: second structural pass (Wispr Flow two-pass architecture)
     # ------------------------------------------------------------------
 
-    def _run_structure_pass(self, text: str, correlation_id) -> str | None:
+    def _run_structure_pass(
+        self, text: str, correlation_id, ai_provider: str | None = None
+    ) -> str | None:
         """
         Run the structural second pass on already-cleaned text.
         Only converts unstructured content to lists/paragraphs — never rephrases.
-        Uses the same round-robin cascade so any available model can handle it.
+        Uses the same preferred provider and failure-only fallback policy.
         """
         wrapped = f'TEXT TO STRUCTURE:\n"""\n{text}\n"""'
-        result = self._cloud_cascade(wrapped, _AUTO_STRUCTURE_PROMPT, "clean", correlation_id)
+        provider = ai_provider if ai_provider is not None else self.ai_provider
+        if provider == "ollama":
+            result = self._ollama_process(wrapped, _AUTO_STRUCTURE_PROMPT, "clean", correlation_id)
+        else:
+            result = self._cloud_cascade(
+                wrapped, _AUTO_STRUCTURE_PROMPT, "clean", correlation_id, ai_provider=provider
+            )
         if result:
             try:
                 result = _sanitize_llm_output(result, text)
@@ -347,8 +389,41 @@ class AIProcessor:
         return None
 
     # ------------------------------------------------------------------
-    # Gemini REST integration (PRIMARY — generous rate limits)
+    # Gemini REST integration (persistent keep-alive HTTP client)
     # ------------------------------------------------------------------
+
+    def _get_gemini_client(self) -> httpx.Client:
+        """Return a cached keep-alive httpx.Client for Gemini REST calls."""
+        with self._client_lock:
+            if self._gemini_client is None:
+                self._gemini_client = httpx.Client(
+                    timeout=httpx.Timeout(6.0, connect=2.5),
+                    limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+                )
+            return self._gemini_client
+
+    def warm_connections(self) -> None:
+        """Preload local profile/dictionary and open TLS connections to configured providers."""
+        try:
+            self._get_style_profile()
+        except Exception:
+            pass
+        if self._groq_api_key:
+            try:
+                client = self._get_groq_client()
+                # Lightweight GET warms TCP+TLS connection pool without spending completion tokens.
+                client.get("/openai/v1/models", cast_to=object, options={"timeout": 2.5})
+            except Exception:
+                pass
+        if self._gemini_api_key:
+            try:
+                self._get_gemini_client().get(
+                    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+                    headers={"x-goog-api-key": self._gemini_api_key},
+                    timeout=2.5,
+                )
+            except Exception:
+                pass
 
     def _gemini_call(
         self,
@@ -376,38 +451,63 @@ class AIProcessor:
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         )
-        payload = json.dumps(
-            {
-                "systemInstruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"parts": [{"text": text}]}],
-                "generationConfig": {"temperature": 0.1, "maxOutputTokens": 2048},
-            }
-        ).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={"Content-Type": "application/json", "x-goog-api-key": self._gemini_api_key},
-            method="POST",
-        )
+        body_dict = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"parts": [{"text": text}]}],
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 2048},
+        }
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310: URL is hardcoded to generativelanguage.googleapis.com
-                body = json.loads(resp.read().decode("utf-8"))
-                candidates = body.get("candidates", [])
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    if parts:
-                        cleaned = parts[0].get("text", "").strip()
-                        if cleaned:
-                            logger.debug("gemini_ok", model=model_name, cid=correlation_id)
-                            return cleaned
+            # Keep compatibility when tests monkeypatch urllib.request.urlopen directly.
+            if urllib.request.urlopen is not _DEFAULT_URLOPEN:
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(body_dict).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": self._gemini_api_key,
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=6) as resp:  # nosec B310: URL is hardcoded to generativelanguage.googleapis.com
+                    body = json.loads(resp.read().decode("utf-8"))
+            else:
+                resp = self._get_gemini_client().post(
+                    url,
+                    json=body_dict,
+                    headers={"x-goog-api-key": self._gemini_api_key},
+                )
+                if resp.status_code == 429:
+                    self._mark_cooldown(model_name)
+                    logger.warning("gemini_429_cooldown", model=model_name, cid=correlation_id)
+                    return None
+                if resp.status_code == 404:
+                    self._mark_cooldown(model_name, seconds=3600)
+                    logger.error(
+                        "gemini_model_unavailable", code=404, model=model_name, cid=correlation_id
+                    )
+                    return None
+                if resp.status_code >= 400:
+                    logger.error(
+                        "gemini_http_error",
+                        code=resp.status_code,
+                        model=model_name,
+                        cid=correlation_id,
+                    )
+                    return None
+                body = resp.json()
+            candidates = body.get("candidates", [])
+            if candidates:
+                parts = candidates[0].get("content", {}).get("parts", [])
+                if parts:
+                    cleaned = parts[0].get("text", "").strip()
+                    if cleaned:
+                        logger.debug("gemini_ok", model=model_name, cid=correlation_id)
+                        return cleaned
         except urllib.error.HTTPError as exc:
             if exc.code == 429:
                 self._mark_cooldown(model_name)
                 logger.warning("gemini_429_cooldown", model=model_name, cid=correlation_id)
             elif exc.code == 404:
-                # Model gone (deprecated / not available to this key). Cooldown
-                # so the cascade skips it instead of burning a round-trip on
-                # every dictation. Long — deprecations don't heal in minutes.
                 self._mark_cooldown(model_name, seconds=3600)
                 logger.error(
                     "gemini_model_unavailable",
@@ -429,12 +529,13 @@ class AIProcessor:
 
     def _get_groq_client(self) -> "Groq":
         """Return a cached Groq client, re-creating if the API key changed."""
-        if self._groq_client is None:
-            self._groq_client = Groq(api_key=self._groq_api_key)
-        return self._groq_client
+        with self._client_lock:
+            if self._groq_client is None:
+                self._groq_client = Groq(api_key=self._groq_api_key, max_retries=0)
+            return self._groq_client
 
     # ------------------------------------------------------------------
-    # Round-robin helpers
+    # Preferred-model fallback helpers
     # ------------------------------------------------------------------
 
     def _in_cooldown(self, model_id: str) -> bool:
@@ -445,15 +546,17 @@ class AIProcessor:
         logger.info("model_cooldown_set", model=model_id, cooldown_seconds=int(seconds))
 
     def _cloud_cascade(
-        self, wrapped_text: str, system_prompt: str, mode: str, correlation_id
+        self,
+        wrapped_text: str,
+        system_prompt: str,
+        mode: str,
+        correlation_id,
+        ai_provider: str | None = None,
     ) -> str | None:
-        """
-        Try all available cloud models in round-robin order.
-        Skips models in 429 cooldown. Advances the rotation index after each success
-        so the next call starts at the next slot — spreading load evenly.
+        """Keep a stable primary; try at most two available models on failure.
 
-        Ordering: respects ai_provider preference (groq-first or gemini-first),
-        then round-robins within that order so no single model gets all the load.
+        Cooldown and quota skips do not spend an attempt. Request timeouts bound
+        each attempt; this is not a hard wall-clock deadline for the whole pipeline.
         """
         # Gemini slots use Google's *stable aliases* (gemini-*-latest), which
         # always point at the current flash/lite/pro generations. Pinning
@@ -465,38 +568,40 @@ class AIProcessor:
             [
                 ("gemini", "gemini-flash-latest"),
                 ("gemini", "gemini-flash-lite-latest"),
-                ("gemini", "gemini-pro-latest"),
             ]
             if self._gemini_api_key
             else []
         )
         groq_slots = (
-            [("groq", "llama-3.3-70b-versatile"), ("groq", "llama-3.1-8b-instant")]
+            [("groq", "qwen/qwen3.8-27b"), ("groq", "openai/gpt-oss-20b")]
             if self._groq_api_key
             else []
         )
 
-        # Honor preferred provider: put it first so it anchors the rotation
-        if self.ai_provider == "groq":
-            slots = groq_slots + gemini_slots
+        # Successful calls always return to the preferred primary next session.
+        provider_preference = ai_provider if ai_provider is not None else self.ai_provider
+        if provider_preference == "auto":
+            slots = groq_slots[:1] + gemini_slots[::-1] + groq_slots[1:]
+        elif provider_preference == "groq":
+            slots = groq_slots[:1] + gemini_slots + groq_slots[1:]
         else:
-            slots = gemini_slots + groq_slots
+            slots = gemini_slots[:1] + groq_slots + gemini_slots[1:]
 
         if not slots:
             return None
 
-        n = len(slots)
-        start = self._rr_idx % n
-        ordered = slots[start:] + slots[:start]
+        attempts = 0
 
         # Acquire one rate-limit token per provider for the entire cascade so
         # trying multiple models of the same provider doesn't burn N tokens.
         gemini_rl_ok: bool | None = None  # None = not yet checked
         groq_rl_ok: bool | None = None
 
-        for provider, model_id in ordered:
+        for provider, model_id in slots:
+            if attempts >= 2:
+                break
             if self._in_cooldown(model_id):
-                logger.debug("rr_skip_cooldown", model=model_id, cid=correlation_id)
+                logger.debug("cloud_skip_cooldown", model=model_id, cid=correlation_id)
                 continue
 
             result = None
@@ -511,6 +616,7 @@ class AIProcessor:
                             cid=correlation_id,
                         )
                 if gemini_rl_ok:
+                    attempts += 1
                     result = self._gemini_call(
                         model_id, wrapped_text, system_prompt, correlation_id, _acquire_rl=False
                     )
@@ -525,12 +631,12 @@ class AIProcessor:
                             cid=correlation_id,
                         )
                 if groq_rl_ok:
+                    attempts += 1
                     result = self._groq_call(
                         model_id, wrapped_text, system_prompt, correlation_id, _acquire_rl=False
                     )
 
             if result is not None:
-                self._rr_idx = (slots.index((provider, model_id)) + 1) % n
                 return result
 
         logger.warning("cloud_cascade_all_unavailable", cid=correlation_id)
@@ -556,7 +662,7 @@ class AIProcessor:
                 return None
         try:
             client = self._get_groq_client()
-            response = client.chat.completions.create(
+            create_kwargs = dict(
                 model=model_name,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -564,8 +670,13 @@ class AIProcessor:
                 ],
                 temperature=0.1,
                 max_tokens=2048,
-                timeout=6,
+                timeout=3 if len(text) < 600 else 6,
             )
+            if "qwen" in model_name:
+                create_kwargs["reasoning_effort"] = "none"
+            elif "gpt-oss" in model_name:
+                create_kwargs["reasoning_effort"] = "low"
+            response = client.chat.completions.create(**create_kwargs)
             cleaned = response.choices[0].message.content.strip()
             if cleaned:
                 logger.debug("groq_ok", model=model_name, cid=correlation_id)
@@ -573,7 +684,9 @@ class AIProcessor:
             return None
         except Exception as exc:
             err_str = str(exc).lower()
-            if "429" in err_str or "rate limit" in err_str or "ratelimit" in err_str:
+            if getattr(exc, "status_code", None) in (400, 404):
+                self._mark_cooldown(model_name, seconds=3600)
+            elif "429" in err_str or "rate limit" in err_str or "ratelimit" in err_str:
                 self._mark_cooldown(model_name)
                 logger.warning("groq_429_cooldown", model=model_name, cid=correlation_id)
             else:

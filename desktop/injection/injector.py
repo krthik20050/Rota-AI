@@ -6,6 +6,8 @@ import time
 import pyperclip
 import structlog
 
+from injection.windows_input import send_paste_once
+
 logger = structlog.get_logger(__name__)
 
 # SECURITY: Maximum injection length to prevent abuse
@@ -90,6 +92,9 @@ class TextInjector:
         self._last_injected_field_info: dict | None = None
         self._last_injected_hwnd: int | None = None
         self._last_injected_correlation_id: str | None = None
+        self.clipboard_restore_token = 0
+        self.clipboard_restore_delay_ms = 800
+        self.last_delivery_status = "none"
 
     def _has_active_window(self):
         try:
@@ -102,6 +107,56 @@ class TextInjector:
         """Compatibility method for diagnostic tools. Returns True if any window is active."""
         return self._has_active_window()
 
+    def _clipboard_sequence(self):
+        try:
+            value = ctypes.windll.user32.GetClipboardSequenceNumber()
+            return value if isinstance(value, int) else None
+        except Exception:
+            return None
+
+    def _destination_matches(self, field_info):
+        """Validate the captured destination without activation or caret movement."""
+        from injection.field_detector import get_focused_field_info
+
+        self.last_target_issue = ""
+        target = (field_info or {}).get("hwnd")
+        browser = (field_info or {}).get("exe_name", "").lower() in {
+            "msedge.exe",
+            "chrome.exe",
+            "brave.exe",
+        }
+
+        def blocked(reason):
+            self.last_target_issue = reason
+            logger.info("paste_target_blocked", reason=reason, browser=browser)
+            return False
+
+        if not target or not ctypes.windll.user32.IsWindow(target):
+            return blocked("window_closed")
+        original = field_info.get("focused_hwnd")
+        # Chromium sometimes exposes its top-level window between focus updates.
+        # Wait only for the identical control and never activate a window or replay input.
+        for attempt in range(4):
+            if ctypes.windll.user32.GetForegroundWindow() != target:
+                return blocked("foreground_changed")
+            current = get_focused_field_info()
+            if current.get("hwnd") != target:
+                return blocked("window_changed")
+            if current.get("is_secure") or current.get("is_text_field") is False:
+                return blocked("not_editable")
+            if field_info.get("pid") and current.get("pid") != field_info["pid"]:
+                return blocked("process_changed")
+            focused = current.get("focused_hwnd")
+            if not original or focused == original:
+                if attempt:
+                    logger.info("paste_target_recovered", retries=attempt)
+                return True
+            if not browser or focused not in (None, 0, target):
+                return blocked("control_changed")
+            if attempt < 3:
+                time.sleep(0.025)
+        return blocked("focus_unavailable")
+
     def inject(
         self,
         text: str,
@@ -109,199 +164,109 @@ class TextInjector:
         field_info: dict | None = None,
         use_paste_shortcut: bool = True,
     ) -> tuple[bool, str]:
-        """
-        Attempts to inject text into the currently active window.
-        Returns (success: bool, message: str).
-        """
+        """Send one paste to the unchanged captured target; otherwise preserve text."""
         if not text:
             return False, "No text to inject"
-
-        # SECURITY: Enforce maximum injection length
-        if len(text) > _MAX_INJECT_LENGTH:
-            logger.warning(
-                "injection_too_long",
-                length=len(text),
-                max=_MAX_INJECT_LENGTH,
-                truncated_to=_MAX_INJECT_LENGTH,
-                correlation_id=correlation_id,
-            )
-            text = text[:_MAX_INJECT_LENGTH]
-
-        # Log a warning when injecting into terminals (informational only — not blocked).
-        proc = _get_foreground_process_name()
-        if proc in _TERMINAL_PROCESS_NAMES:
-            logger.warning(
-                "injection_target_is_terminal", process=proc, correlation_id=correlation_id
-            )
-
+        self.clipboard_restore_token += 1
+        self.last_delivery_status = "failed"
         previous_clipboard = None
-        hwnd_before = None
-        _injection_succeeded = False
+        succeeded = False
         try:
-            # Save current clipboard for undo capability.
-            try:
-                previous_clipboard = pyperclip.paste()
-                self._last_undo_content = previous_clipboard
-            except Exception:
-                previous_clipboard = None
-                self._last_undo_content = None
+            previous_clipboard = pyperclip.paste()
+            sequence = self._clipboard_sequence()
+            if (
+                getattr(self, "_pending_injection_succeeded", False)
+                and previous_clipboard == getattr(self, "_pending_injected_text", None)
+                and sequence == getattr(self, "_pending_clipboard_sequence", None)
+            ):
+                previous_clipboard = getattr(self, "_pending_clipboard_restore", None)
+            self._last_undo_content = previous_clipboard
+        except Exception:
+            self._last_undo_content = None
+        try:
+            if use_paste_shortcut and field_info and not field_info.get("is_secure"):
+                from injection.field_reader import text_for_insertion
 
-            try:
-                hwnd_before = ctypes.windll.user32.GetForegroundWindow()
-            except Exception:
-                hwnd_before = None
-            if not hwnd_before:
-                logger.warning("no_active_window_for_injection", correlation_id=correlation_id)
-                pyperclip.copy(text)
-                return False, "No active window — copied to clipboard"
-
+                text = text_for_insertion(field_info, text)
             pyperclip.copy(text)
-
+            self._pending_clipboard_sequence = self._clipboard_sequence()
+            if len(text) > _MAX_INJECT_LENGTH:
+                return False, "Text too long to paste automatically — copy it from history"
             if not use_paste_shortcut:
                 return False, "Copied to clipboard"
+            if (field_info or {}).get("is_secure"):
+                return False, "Protected field — copied to clipboard"
+            if (field_info or {}).get("is_text_field") is False:
+                return False, "Select a text field — copied to clipboard"
+            if not self._destination_matches(field_info):
+                return False, "Destination changed — copied to clipboard"
+            proc = (field_info or {}).get("exe_name") or _get_foreground_process_name()
+            self.clipboard_restore_delay_ms = (
+                5000
+                if proc in {"mstsc.exe", "msrdc.exe", "wfica32.exe"}
+                else 3000
+                if proc in {"winword.exe", "outlook.exe", "olk.exe", "whatsapp.exe"}
+                else 800
+            )
+            # Existing user-held modifiers can turn Ctrl+V into a different command.
+            if any(
+                ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000
+                for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C)
+            ):
+                return False, "Release shortcut keys — copied to clipboard"
+            if not self._destination_matches(field_info):
+                return False, "Destination changed — copied to clipboard"
+            if (
+                self._clipboard_sequence() != self._pending_clipboard_sequence
+                or pyperclip.paste() != text
+            ):
+                return False, "Clipboard changed — copy your words from history"
+            kind = (field_info.get("focused_class") or "").lower()
+            native = (
+                proc.lower() == "notepad.exe"
+                and field_info.get("focused_hwnd")
+                and (kind == "edit" or kind.startswith("richedit"))
+            )
+            if native:
+                from injection.field_reader import paste_and_verify
 
-            if field_info:
-                try:
-                    from injection.field_detector import (
-                        focus_text_input,
-                        restore_focus_and_click,
-                        scan_for_text_inputs,
-                    )
-
-                    restored = restore_focus_and_click(field_info)
-                    if not restored:
-                        logger.warning(
-                            "focus_restore_failed",
-                            correlation_id=correlation_id,
-                            hwnd=field_info.get("hwnd"),
-                        )
-                        # Fallback: scan for text inputs in the target window
-                        target_hwnd = field_info.get("hwnd")
-                        if target_hwnd:
-                            text_inputs = scan_for_text_inputs(target_hwnd)
-                            if text_inputs:
-                                logger.info(
-                                    "text_input_scan_fallback",
-                                    candidates=len(text_inputs),
-                                    best_class=text_inputs[0].get("class_name"),
-                                    correlation_id=correlation_id,
-                                )
-                                focus_text_input(text_inputs[0])
-                except Exception:
-                    logger.exception("focus_restore_failed", correlation_id=correlation_id)
-
-            # Scale delays by text length — short text pastes near-instantly,
-            # long text needs more time for the target app to render.
-            text_len = len(text)
-            focus_delay = 0.02 if text_len < 100 else (0.04 if text_len < 500 else 0.08)
-            hold_delay = 0.008 if text_len < 100 else (0.015 if text_len < 500 else 0.025)
-            paste_delay = 0.03 if text_len < 100 else (0.05 if text_len < 500 else 0.10)
-
-            time.sleep(focus_delay)
-
-            max_attempts = 2 if text_len < 100 else 3
-            for attempt in range(max_attempts):
-                try:
-                    # CARET GUARD: a paste with no focused text control is
-                    # silently swallowed — keybd_event "succeeds" regardless,
-                    # which is how injections were logged as success while
-                    # nothing appeared. Verify a text field has keyboard
-                    # focus in the CURRENT foreground window; if not, click
-                    # into the best candidate first. This covers the case
-                    # where the user moved focus (or another app took it)
-                    # during a long transcription.
-                    try:
-                        from injection.field_detector import (
-                            focus_text_input,
-                            get_focused_field_info,
-                            scan_for_text_inputs,
-                        )
-
-                        fg_hwnd = ctypes.windll.user32.GetForegroundWindow()
-                        fg_info = get_focused_field_info()
-                        if not fg_info.get("is_text_field"):
-                            candidates = scan_for_text_inputs(fg_hwnd)
-                            if candidates:
-                                if focus_text_input(candidates[0]):
-                                    logger.info(
-                                        "caret_guard_clicked_input",
-                                        class_name=candidates[0].get("class_name"),
-                                        correlation_id=correlation_id,
-                                    )
-                                    time.sleep(0.04)
-                            else:
-                                logger.warning(
-                                    "caret_guard_no_inputs",
-                                    correlation_id=correlation_id,
-                                )
-                    except Exception:
-                        logger.debug("caret_guard_error", correlation_id=correlation_id)
-
-                    # Send Ctrl+V using native Windows keybd_event.
-                    # WHY: Avoids importing/using python-keyboard package which initializes
-                    # its own low-level hook thread and causes 0x8001010d / access violation crashes.
-                    VK_CONTROL = 0x11
-                    VK_V = 0x56
-                    KEYEVENTF_KEYUP = 0x0002
-                    ctypes.windll.user32.keybd_event(VK_CONTROL, 0, 0, 0)
-                    time.sleep(0.003)  # Small delay between key down
-                    ctypes.windll.user32.keybd_event(VK_V, 0, 0, 0)
-                    time.sleep(hold_delay)
-                    ctypes.windll.user32.keybd_event(VK_V, 0, KEYEVENTF_KEYUP, 0)
-                    time.sleep(0.003)
-                    ctypes.windll.user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
-                    time.sleep(paste_delay)
-                    logger.info(
-                        "text_injected",
-                        correlation_id=correlation_id,
-                        attempt=attempt + 1,
-                        chars=len(text),
-                    )
-                    self._last_injected_text = text
-                    self._last_injected_field_info = field_info or {}
-                    self._last_injected_hwnd = hwnd_before
-                    self._last_injected_correlation_id = correlation_id
-                    _injection_succeeded = True
-                    return True, "Text injected successfully."
-                except Exception:
-                    logger.error(
-                        "ctrl_v_injection_failed",
-                        correlation_id=correlation_id,
-                        attempt=attempt + 1,
-                        exc_info=True,
-                    )
-                    if attempt < 2:
-                        time.sleep(0.15)  # Increased from 100ms — longer wait before retry
-                        pyperclip.copy(text)
-
-            pyperclip.copy(text)
-            logger.warning("paste_blocked_copied_only", correlation_id=correlation_id)
-            return False, "Paste blocked - text copied to clipboard"
-
+                if not paste_and_verify(field_info["focused_hwnd"], text):
+                    logger.warning("insertion_unverified", correlation_id=correlation_id)
+                    return False, "Check Notepad before pasting again"
+            elif not send_paste_once(ctypes.windll.user32):
+                return False, "Paste not confirmed — copied to clipboard"
+            succeeded = True
+            self.last_delivery_status = "confirmed" if native else "attempted"
+            self._last_injected_text = text
+            self._last_injected_field_info = field_info
+            self._last_injected_hwnd = field_info["hwnd"]
+            self._last_injected_correlation_id = correlation_id
+            if native:
+                logger.info("insertion_confirmed", correlation_id=correlation_id, chars=len(text))
+                return True, "Verified in Notepad."
+            logger.info("paste_sent", correlation_id=correlation_id, chars=len(text))
+            return True, "Text sent to the selected application."
         except Exception:
-            logger.error("text_injection_failed", correlation_id=correlation_id, exc_info=True)
-            return False, "Injection failed"
-
+            logger.exception("text_injection_failed", correlation_id=correlation_id)
+            return False, "Paste not confirmed — copy your words from history"
         finally:
-            # Defer clipboard restore — store state for deferred execution.
-            # The caller (processing_pipeline_mixin) will invoke
-            # restore_clipboard() via QTimer.singleShot(0, ...) so the UI
-            # doesn't block during the restore delay.
             self._pending_clipboard_restore = previous_clipboard
-            self._pending_injection_succeeded = _injection_succeeded
+            self._pending_injection_succeeded = succeeded
             self._pending_restore_text_len = len(text)
+            self._pending_injected_text = text
 
-    def restore_clipboard(self) -> None:
+    def restore_clipboard(self, token: int | None = None) -> None:
         """
         Perform deferred clipboard restore after injection.
 
-        Called from the main Qt thread via QTimer.singleShot(0, ...) so the
-        time.sleep(restore_delay) does NOT block the event loop during
-        injection. Must be called AFTER inject() returns.
+        Called after the target's clipboard consumption delay via QTimer.
+        Never sleep on the main Qt thread.
         """
+        if token is not None and token != getattr(self, "clipboard_restore_token", 0):
+            return  # An older timer must not restore a newer dictation's clipboard.
+        injected_text = getattr(self, "_pending_injected_text", None)
         clipboard = getattr(self, "_pending_clipboard_restore", None)
         succeeded = getattr(self, "_pending_injection_succeeded", False)
-        text_len = getattr(self, "_pending_restore_text_len", 0)
         self._pending_clipboard_restore = None
         self._pending_injection_succeeded = False
         self._pending_restore_text_len = 0
@@ -312,8 +277,10 @@ class TextInjector:
         if not succeeded:
             return
         try:
-            restore_delay = min(0.8, 0.1 + (text_len / 100000.0) * 0.7)
-            time.sleep(restore_delay)
+            if injected_text is not None and pyperclip.paste() != injected_text:
+                return  # The user copied something else during the consumption delay.
+            if self._clipboard_sequence() != getattr(self, "_pending_clipboard_sequence", None):
+                return  # A newer copy of even identical text belongs to the user.
             pyperclip.copy(clipboard)
         except Exception:
             pass

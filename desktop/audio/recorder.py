@@ -63,6 +63,7 @@ class AudioRecorder(QObject):
         self.chunk_size = chunk_size
         self._is_recording = False
         self._stream = None
+        self.input_device = None
         self._rms_value = 0.0
         self._active_session: RecordingSession | None = None
         # Silence auto-stop state
@@ -149,6 +150,7 @@ class AudioRecorder(QObject):
         self._is_recording = True
         self._active_session = session
         self._stream = sd.InputStream(
+            device=self.input_device or None,
             samplerate=self.samplerate,
             channels=1,
             dtype="float32",
@@ -168,14 +170,22 @@ class AudioRecorder(QObject):
         # is about to be marked stopped.
         target_session = session or self._active_session
         self._active_session = None
-        if self._stream:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        stream = self._stream
+        self._stream = None
+        if stream:
+            stream.stop()
 
         if target_session is not None:
+            # Signal end-of-audio as soon as the callback stream stops so ProcessorThread
+            # begins finalization without waiting on PortAudio stream close.
             target_session.audio_queue.put(None)
             target_session.mark_stopped()
+
+        if stream:
+            try:
+                stream.close()
+            except Exception:
+                logger.warning("audio_stream_close_failed", exc_info=True)
         self._rms_value = 0.0
 
     def get_chunks(self, session: RecordingSession | None = None):

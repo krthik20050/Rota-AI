@@ -19,8 +19,16 @@ class RecordingStateMixin:
 
     def _set_state(self, new_state, reason="", session_id=None):
         allowed_transitions = {
-            RecordingState.IDLE: {RecordingState.LISTENING, RecordingState.ERROR},
-            RecordingState.LISTENING: {RecordingState.PROCESSING, RecordingState.ERROR},
+            RecordingState.IDLE: {
+                RecordingState.LISTENING,
+                RecordingState.PROCESSING,
+                RecordingState.ERROR,
+            },
+            RecordingState.LISTENING: {
+                RecordingState.PROCESSING,
+                RecordingState.ERROR,
+                RecordingState.IDLE,
+            },
             RecordingState.PROCESSING: {
                 RecordingState.SUCCESS,
                 RecordingState.ERROR,
@@ -65,8 +73,26 @@ class RecordingStateMixin:
                 session_id=session_id,
             )
 
-        if new_state != RecordingState.ERROR:
+        if new_state in (RecordingState.LISTENING, RecordingState.SUCCESS):
             self.main_window.set_error_details("")
+        self.main_window.update_state(new_state.value, session_id)
+        handler = getattr(self, "hotkey_handler", None)
+        if (
+            handler is not None
+            and new_state in (RecordingState.IDLE, RecordingState.SUCCESS, RecordingState.ERROR)
+            and hasattr(handler, "reset_recording")
+        ):
+            handler.reset_recording()
+        tray = getattr(self, "tray", None)
+        if tray is not None:
+            tray.update_runtime_state(new_state.value)
+        dialog = getattr(self, "_onboarding_dlg", None)
+        if dialog is not None and session_id == getattr(self, "_practice_session_id", None):
+            dialog.set_practice_status(
+                "Processing. The microphone is off."
+                if new_state == RecordingState.PROCESSING
+                else "Listening. Finish when you're done."
+            )
         self._refresh_debug_window()
         return True
 
@@ -79,8 +105,8 @@ class RecordingStateMixin:
             logger.info("auto_recovery_from_error")
             self._set_state(RecordingState.IDLE, "auto_recovery")
             self.main_window.update_state("IDLE")
-            self.main_window.set_error_details("")
-            self.overlay.set_state(PillState.IDLE)
+            if self.overlay.get_state() != PillState.ERROR:
+                self.overlay.set_state(PillState.IDLE)
 
     def _should_ignore_hotkey_trigger(self, action: str) -> bool:
         now = time.monotonic()
@@ -96,27 +122,31 @@ class RecordingStateMixin:
             return
 
         session_id = self._processing_session_id or self._last_session_id
+        durable_worker = getattr(thread, "recovery_store", None) is not None
+        # Reject queued results after timeout, including a late successful API response.
+        self._processing_session_id = None
+        self._sessions.pop(session_id, None)
         log_event(
             "processing_timeout",
             "fail",
             session_id=session_id,
-            reason="transcription timeout after 30s",
+            reason="transcription deadline exceeded",
         )
         self._set_error_state("Transcription timed out", session_id)
-        self.overlay.set_state(PillState.IDLE)
+        self.overlay.show_error("Timed out - open Hub")
         self.main_window.set_error_details("Transcription timed out")
         self.show_toast(
-            "Transcription timed out — try a shorter recording or switch to a smaller model in Settings",
+            "Processing timed out. Check Saved recordings in Rota once processing stops."
+            if durable_worker
+            else "Transcription timed out — try a shorter recording or switch to a smaller model in Settings",
             warning=True,
         )
 
         try:
             thread.requestInterruption()
             thread.quit()
-            if not thread.wait(500):
-                logger.critical("processor_thread_hard_cancel", correlation_id=session_id)
-                thread.terminate()
-                thread.wait(500)
+            if durable_worker:
+                self._refresh_recoveries()
         finally:
             self._cleanup_processor_thread(session_id)
 

@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes
+import re
 import sys
+import threading
 
 # WM_GETTEXT constant
 WM_GETTEXT = 0x000D
 
 _user32 = None
+_uia_tls = threading.local()
 
 
 def _ensure_user32():
@@ -77,11 +80,20 @@ def _read_focused_field_text_uia(max_chars: int = 500) -> str:
     try:
         from win32com.client import Dispatch
 
-        automation = Dispatch("UIAutomation.UIAutomationClient.CUIAutomation")
+        automation = getattr(_uia_tls, "automation", None)
+        if automation is None:
+            automation = Dispatch("UIAutomation.UIAutomationClient.CUIAutomation")
+            _uia_tls.automation = automation
         if automation is None:
             return ""
 
-        focused = automation.GetFocusedElement()
+        try:
+            focused = automation.GetFocusedElement()
+        except Exception:
+            # Refresh cached COM proxy once if the apartment/handle became stale.
+            automation = Dispatch("UIAutomation.UIAutomationClient.CUIAutomation")
+            _uia_tls.automation = automation
+            focused = automation.GetFocusedElement() if automation is not None else None
         if focused is None:
             return ""
 
@@ -188,3 +200,91 @@ def _read_focused_field_text_wm(max_chars: int = 500) -> str:
         return ""
     except Exception:
         return ""
+
+
+def space_at_caret(previous: str, text: str) -> str:
+    """Add a separator only at a word boundary, preserving explicit whitespace."""
+    if not previous or not text or previous[-1].isspace() or text[0].isspace():
+        return text
+    if previous[-1] in "([{/<@#-" or text[0] in ".,;:!?%)]}>/’'":
+        return text
+    marker = r"^[ \t]*(?:[•*-]|\d+[.)])[ \t]+"
+    last_line = previous.rsplit("\n", 1)[-1]
+    if re.match(marker, last_line) or ("\n" in text and re.search(marker, text, re.M)):
+        return "\n\n" + text
+    return " " + text
+
+
+def paste_and_verify(hwnd: int, text: str) -> bool:
+    """Insert once into a validated Notepad editor and read back the changed range."""
+    import win32gui
+
+    def query(message, size=0, buffer=0):
+        return win32gui.SendMessageTimeout(hwnd, message, size, buffer, 2, 150)[1]
+
+    # EM_GETSEL pointers avoid the packed return value's 64K limit.
+    def selection():
+        start, end = ctypes.c_uint(), ctypes.c_uint()
+        query(0xB0, ctypes.addressof(start), ctypes.addressof(end))
+        return start.value, end.value
+
+    def normalized(value):
+        return value.replace("\r\n", "\n").replace("\r", "\n")
+
+    try:
+        start, _ = selection()
+        expected = normalized(text).encode("utf-16-le")
+        replacement = ctypes.create_unicode_buffer(normalized(text).replace("\n", "\r\n"))
+        query(0xC2, 1, ctypes.addressof(replacement))  # EM_REPLACESEL, allow undo
+        caret, end = selection()
+        if caret != end or caret <= start:
+            return False
+        # RichEdit counts paragraph breaks as one unit, WM_GETTEXT may return two.
+        buffer = ctypes.create_unicode_buffer(2 * caret + 2)
+        query(WM_GETTEXT, len(buffer), ctypes.addressof(buffer))
+        content = normalized(buffer.value).encode("utf-16-le", "surrogatepass")
+        return content[2 * start : 2 * start + len(expected)] == expected
+    except Exception:
+        # A timeout may have occurred after insertion. Never replay the paste.
+        return False
+
+
+def text_for_insertion(field: dict, text: str) -> str:
+    """Use the current caret, never the end of a stale or truncated field snapshot."""
+    hwnd = field.get("focused_hwnd")
+    kind = (field.get("focused_class") or "").lower()
+    if not hwnd or field.get("is_secure") or not field.get("is_text_field"):
+        return text
+    user32 = _ensure_user32()
+    if not user32 or user32.GetForegroundWindow() != field.get("hwnd"):
+        return text
+    if kind != "edit" and not kind.startswith("richedit"):
+        return text
+    try:
+        import win32gui
+
+        # Standard edit messages are marshalled across processes by Windows.
+        def query(message, size=0, buffer=0):
+            return win32gui.SendMessageTimeout(hwnd, message, size, buffer, 2, 80)[1]
+
+        selection = query(0xB0)  # EM_GETSEL
+        position = selection & 0xFFFF
+        if not position or position == 0xFFFF or position != selection >> 16:
+            return text
+        buffer = ctypes.create_unicode_buffer(2 * position + 2)
+        count = query(WM_GETTEXT, len(buffer), ctypes.addressof(buffer))
+        if count < position:
+            return text
+        content = buffer.value
+        if kind.startswith("richedit"):
+            content = content.replace("\r\n", "\n")
+        units = content.encode("utf-16-le", "surrogatepass")
+        previous = units[: position * 2].decode("utf-16-le", "ignore")
+        return space_at_caret(previous, text)
+    except Exception:
+        # Unsupported or unresponsive controls still receive the original text.
+        return text
+
+
+# Expose standard plat field-reader alias used by hotkey_mixin.get_field_text()
+get_field_text = read_focused_field_text

@@ -10,6 +10,8 @@ import ctypes.wintypes
 import time
 from typing import Any
 
+# Load pointer-width-correct bindings shared with injection.
+from injection import windows_input as _windows_input  # noqa: F401
 from utils.log import get_logger
 
 logger = get_logger(__name__)
@@ -32,6 +34,18 @@ class GUITHREADINFO(ctypes.Structure):
         ("hwndCaret", ctypes.wintypes.HWND),
         ("rcCaret", ctypes.wintypes.RECT),
     ]
+
+
+user32.GetWindowThreadProcessId.argtypes = [
+    ctypes.wintypes.HWND,
+    ctypes.POINTER(ctypes.wintypes.DWORD),
+]
+user32.GetWindowThreadProcessId.restype = ctypes.wintypes.DWORD
+user32.GetGUIThreadInfo.argtypes = [ctypes.wintypes.DWORD, ctypes.POINTER(GUITHREADINFO)]
+user32.GetGUIThreadInfo.restype = ctypes.wintypes.BOOL
+user32.GetWindowTextW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
+user32.GetClassNameW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowLongW.argtypes = [ctypes.wintypes.HWND, ctypes.c_int]
 
 
 # Process names — these always have an editable text context (browser, Electron)
@@ -121,6 +135,7 @@ def get_focused_field_info() -> dict[str, Any]:
         "cursor_y": 0,
         "is_text_field": True,  # optimistic default — warn only on confirmed non-text
         "focused_class": "",
+        "focused_hwnd": None,
         "captured_at": time.time(),
     }
 
@@ -153,11 +168,6 @@ def get_focused_field_info() -> dict[str, Any]:
         result["cursor_x"] = int(point.x)
         result["cursor_y"] = int(point.y)
 
-        # Browser / Electron apps always have editable content
-        if exe_name in _BROWSER_AND_ELECTRON:
-            result["is_text_field"] = True
-            return result
-
         # Use GetGUIThreadInfo — more reliable than AttachThreadInput+GetFocus
         focused_hwnd = 0
         if foreground_tid:
@@ -167,10 +177,16 @@ def get_focused_field_info() -> dict[str, Any]:
                 focused_hwnd = gti.hwndFocus or gti.hwndActive or 0
 
         if focused_hwnd:
+            result["focused_hwnd"] = int(focused_hwnd)
             class_buf = ctypes.create_unicode_buffer(256)
             user32.GetClassNameW(focused_hwnd, class_buf, 256)
             class_name = class_buf.value.lower()
             result["focused_class"] = class_name
+            # ES_PASSWORD identifies protected classic Win32 edit controls.
+            # Renderer-hosted secure fields still need native platform testing.
+            if class_name == "edit" or class_name.startswith("richedit"):
+                style = user32.GetWindowLongW(focused_hwnd, -16)
+                result["is_secure"] = bool(style & 0x20)
 
             # Only mark as NOT a text field if we positively identify a non-text class
             if class_name and any(
@@ -187,78 +203,20 @@ def get_focused_field_info() -> dict[str, Any]:
 
 
 def restore_focus_and_click(field_info: dict[str, Any] | None) -> bool:
-    """
-    Raise the captured window before paste.
-
-    Now VERIFIES focus actually landed by checking that GetForegroundWindow()
-    returns the expected HWND after the SetForegroundWindow call.
-
-    If first attempt fails, tries scanning for text inputs in the target window
-    and clicking into the best candidate as a fallback.
-
-    Returns True if focus was successfully restored to the target window.
-    """
-    try:
-        if not field_info:
-            return False
-        hwnd = field_info.get("hwnd")
-        if not hwnd:
-            return False
-
-        # First attempt: SetForegroundWindow.
-        # A synthetic ALT press/release first: Windows refuses foreground
-        # switches to processes that haven't received recent input, and this
-        # benign key event grants that right (standard technique). Without
-        # it, restore fails whenever the user has switched windows during a
-        # long transcription — which is exactly when this matters.
-        user32.keybd_event(0x12, 0, 0, 0)  # ALT down
-        user32.keybd_event(0x12, 0, 2, 0)  # ALT up (KEYEVENTF_KEYUP)
-        time.sleep(0.02)
-        user32.SetForegroundWindow(hwnd)
-        time.sleep(0.05)  # Increased from 20ms to 50ms for reliability
-
-        # Verify focus landed on the expected window
-        current_hwnd = user32.GetForegroundWindow()
-        if current_hwnd == hwnd:
-            return True
-
-        # Second attempt: try harder with AttachThreadInput + SetForegroundWindow
-        try:
-            target_pid = field_info.get("pid", 0)
-            if target_pid:
-                # Get current thread's input and attach to target thread
-                current_tid = ctypes.windll.kernel32.GetCurrentThreadId()
-                target_tid = user32.GetWindowThreadProcessId(hwnd, None)
-                user32.AttachThreadInput(current_tid, target_tid, True)
-                user32.keybd_event(0x12, 0, 0, 0)  # ALT down (foreground unlock)
-                user32.keybd_event(0x12, 0, 2, 0)  # ALT up
-                user32.SetForegroundWindow(hwnd)
-                user32.SetFocus(hwnd)
-                user32.BringWindowToTop(hwnd)
-                user32.AttachThreadInput(current_tid, target_tid, False)
-                time.sleep(0.05)
-        except Exception:
-            pass
-
-        # Verify again
-        current_hwnd = user32.GetForegroundWindow()
-        if current_hwnd == hwnd:
-            return True
-
-        # If SetForegroundWindow still didn't work, try scanning for text inputs
-        # and clicking into the best candidate as a fallback approach.
-        logger.info("focus_restore_fallback_scanning", hwnd=hwnd)
-        text_inputs = scan_for_text_inputs(hwnd)
-        if text_inputs:
-            ok = focus_text_input(text_inputs[0])
-            if ok:
-                logger.info("focus_restore_fallback_ok")
-                return True
-
-        logger.warning("focus_restore_failed", hwnd=hwnd, current_hwnd=current_hwnd)
+    """Compatibility check: never activate another window or move the caret."""
+    if not field_info or not field_info.get("hwnd"):
         return False
-    except Exception as e:
-        logger.warning("focus_restore_error", error=str(e))
+    try:
+        current = get_focused_field_info()
+        return bool(
+            current.get("hwnd") == field_info["hwnd"]
+            and (not field_info.get("pid") or current.get("pid") == field_info["pid"])
+            and (
+                not field_info.get("focused_hwnd")
+                or current.get("focused_hwnd") == field_info["focused_hwnd"]
+            )
+        )
+    except Exception:
         return False
 
 

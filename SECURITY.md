@@ -7,9 +7,9 @@ If you find a security vulnerability, please open a GitHub Issue with the `secur
 ## Data Privacy
 
 **What leaves your machine:**
-- Audio chunks → Groq Whisper API (if Groq key is set)
-- Cleaned text → Gemini API (if Gemini key is set)
-- If no cloud keys: everything runs locally via faster-whisper. Nothing leaves your machine.
+- A configured Groq speech provider receives audio. Streaming can send completed phrases before the recording ends.
+- Cloud cleanup can send transcripts, selected vocabulary, style preferences and focused-field context to the configured services.
+- Leave cloud keys unset for local speech recognition. Use a local Ollama model or disable AI cleanup for local processing.
 
 **What stays local:**
 
@@ -35,10 +35,10 @@ No Rota AI server exists. Zero telemetry.
 | Gemini key in HTTP header, not URL | ✅ |
 | Ollama URL restricted to localhost/private networks | ✅ |
 | Rate limiting on Gemini (30/min) and Groq (20/min) | ✅ |
-| Injection blocked in terminal windows | ✅ |
+| Windows destination checked before paste | ✅ |
 | Prompt injection pattern detection | ✅ |
-| Max transcript length (10,000 chars) | ✅ |
-| Max injection length (5,000 chars) | ✅ |
+| Max transcript length (100,000 chars) | ✅ |
+| Max injection length (100,000 chars) | ✅ |
 | Single-instance mutex + loopback socket (127.0.0.1 only) | ✅ |
 | Startup path validation | ✅ |
 | LIKE injection sanitized in history search | ✅ |
@@ -48,8 +48,9 @@ No Rota AI server exists. Zero telemetry.
 ## Known Remaining Limitations
 
 - **History DB plaintext** — `history.db` contains all transcribed text in plaintext SQLite. Any process running as your user can read it. SQLite encryption (SQLCipher) is a future improvement.
-- **Clipboard window** — During text injection, the clipboard briefly holds the injected text (~150 ms). This is unavoidable with the Ctrl+V paste method.
-- **Injection scope** — Rota injects into the foreground window. Terminals are blocked, but any other app is a valid target by design.
+- **Recovery** stores unfinished audio, progress and context in a local SQLite journal next to history. Delete unwanted items from recovery.
+- **Clipboard** may hold dictated text during delivery or after a failed paste. Clipboard managers may retain it.
+- **Injection scope** depends on operating system focus information. Browser controls can share a window handle. Check the intended destination before dictating, especially in terminals.
 - **Global hotkey** — Requires OS-level keyboard access (evdev on Linux, pynput on Windows, pynput + Quartz on macOS).
 
 ## Bring Your Own Keys

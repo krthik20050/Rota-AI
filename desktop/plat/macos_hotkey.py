@@ -167,6 +167,7 @@ def _quartz_hotkey_loop(
     hotkey: str,
     on_trigger: Callable[[], None],
     stop_event: threading.Event | None = None,
+    on_cancel: Callable[[], None] | None = None,
 ) -> None:
     """
     Run a Quartz CGEventTap hotkey listener on the current thread.
@@ -189,6 +190,10 @@ def _quartz_hotkey_loop(
 
     def callback(_proxy, event_type, event, _refcon):
         if event_type == Quartz.kCGEventKeyDown:
+            if Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode) == 53:
+                if on_cancel:
+                    on_cancel()
+                return event
             flags = Quartz.CGEventGetFlags(event)
             if (flags & required_flags) == required_flags:
                 event_keycode = Quartz.CGEventGetIntegerValueField(
@@ -381,6 +386,7 @@ class HotkeyHandler:
         start_callback: Callable[[], None] | None = None,
         stop_callback: Callable[[], None] | None = None,
         error_callback: Callable[[Exception], None] | None = None,
+        cancel_callback: Callable[[], None] | None = None,
     ):
         self.hotkey = (hotkey or "tab").lower()
         self._hotkey_mods, self._hotkey_main = _parse_hotkey_str(self.hotkey)
@@ -388,6 +394,7 @@ class HotkeyHandler:
         self._backend = backend
         self.start_callback = start_callback
         self.stop_callback = stop_callback
+        self.cancel_callback = cancel_callback
         self.error_callback = error_callback
 
         self.backend = None
@@ -413,6 +420,25 @@ class HotkeyHandler:
         mods, main = _parse_hotkey_str(hotkey_str.lower())
         self._extra_hotkeys.append((mods, main, callback))
         logger.info("extra_hotkey_added", hotkey=hotkey_str)
+
+    def reset_recording(self):
+        """Reset capture state without emitting a stop action."""
+        with self._lock:
+            self._is_recording = False
+            self._is_key_pressed = False
+            self._press_time = None
+            self._started_this_press = False
+
+    def _handle_cancel(self):
+        with self._lock:
+            active = self._is_recording
+            if active:
+                self._is_recording = False
+                self._is_key_pressed = False
+                self._press_time = None
+                self._started_this_press = False
+        if active and self.cancel_callback:
+            self.cancel_callback()
 
     def set_mode(self, mode: str) -> None:
         if mode not in (self.MODE_HOLD, self.MODE_TOGGLE):
@@ -512,6 +538,9 @@ class HotkeyHandler:
 
     def _on_pynput_press(self, key):
         try:
+            if key == getattr(pynput_keyboard.Key, "esc", None):
+                self._handle_cancel()
+                return
             mod_name = self._pynput_mod_name(key)
             if mod_name:
                 self._held_mods.add(mod_name)
@@ -577,10 +606,13 @@ class HotkeyHandler:
                     target=_quartz_hotkey_loop,
                     args=(
                         self.hotkey,
-                        lambda: self._handle_press()
-                        if not self.is_recording
-                        else self._handle_release(),
+                        lambda: (
+                            self._handle_press()
+                            if not self.is_recording
+                            else self._handle_release()
+                        ),
                         self._listener_stop,
+                        self._handle_cancel,
                     ),
                     daemon=True,
                 )

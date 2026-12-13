@@ -1,288 +1,160 @@
-"""Onboarding step builders for Rota AI wizard.
-
-Steps:
-  1 — Welcome + Hotkey (merged — the only setup you need)
-  2 — Ready (you're all set)
-
-API Keys and Model configuration are moved to Settings.
-"""
+"""Native onboarding surfaces, shared with the Rota Hub design system."""
 
 from __future__ import annotations
 
-import threading
+import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
-    QLabel,
-    QPushButton,
+    QKeySequenceEdit,
+    QProgressBar,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-# ── Step 1: Welcome + Hotkey (merged) ──────────────────────────────
+from ui.components.hub import button, label, section
 
 
-def build_step_welcome(dialog) -> QWidget:
-    """Build the merged Welcome + Hotkey step.
+def _step(number, title, description):
+    widget = QWidget()
+    layout = QVBoxLayout(widget)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(16)
+    layout.addWidget(label(f"SETUP {number} / 4", "SectionLabel"))
+    layout.addWidget(label(title, "StepTitle"))
+    layout.addWidget(label(description, "StepBody"))
+    return widget, layout
 
-    Combines the welcome screen (title, features, privacy notice) with
-    the hotkey picker so the user completes both in a single step.
-    """
-    w = QWidget()
-    w.setStyleSheet("background: transparent;")
-    lay = QVBoxLayout(w)
-    lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(8)
 
-    num = QLabel("STEP 1 OF 2")
-    num.setObjectName("StepNum")
-    lay.addWidget(num)
-    lay.addSpacing(2)
+def _hotkey_display_name(value):
+    return QKeySequence(value or "F9").toString(QKeySequence.SequenceFormat.NativeText)
 
-    title = QLabel("Meet Rota")
-    title.setObjectName("StepTitle")
-    lay.addWidget(title)
-    lay.addSpacing(8)
 
-    body = QLabel(
-        "Rota turns your voice into clean, formatted text instantly. "
-        "Press your hotkey, speak naturally, and your words appear "
-        "where you need them."
+def build_step_welcome(dialog):
+    widget, layout = _step(
+        1,
+        "Make room for your voice",
+        "Choose a shortcut, check your microphone, then try a sentence here.",
     )
-    body.setObjectName("StepBody")
-    body.setWordWrap(True)
-    lay.addWidget(body)
-    lay.addSpacing(8)
-
-    # Feature rows — compact
-    features = [
-        ("🎙️", "Voice Dictation", "Works in any app, any text field"),
-        ("✨", "Smart Formatting", "Cloud or local models polish your words"),
-        ("⚡", "Snippets", "Voice-trigger frequently used text"),
-    ]
-    for icon, title_txt, sub in features:
-        row = QFrame()
-        row.setObjectName("FeatureRow")
-        rl = QHBoxLayout(row)
-        rl.setContentsMargins(12, 7, 12, 7)
-        rl.setSpacing(10)
-        ic = QLabel(icon)
-        ic.setObjectName("FeatureIcon")
-        ic.setFixedWidth(28)
-        rl.addWidget(ic)
-        txt = QVBoxLayout()
-        txt.setSpacing(1)
-        t = QLabel(title_txt)
-        t.setObjectName("FeatureTitle")
-        s = QLabel(sub)
-        s.setObjectName("FeatureSub")
-        txt.addWidget(t)
-        txt.addWidget(s)
-        rl.addLayout(txt, 1)
-        lay.addWidget(row)
-
-    lay.addSpacing(8)
-
-    # ── Hotkey section ──────────────────────────────────────────────
-    hk_label = QLabel("Your Activation Key")
-    hk_label.setObjectName("SectionTitle")
-    hk_label.setStyleSheet("font-size: 14px; font-weight: 600; color: #E8E8EA;")
-    lay.addWidget(hk_label)
-
-    current_hk = dialog._config.get("hotkey", "tab").lower() if dialog._config else "tab"
-    dialog._hotkey_pill = QLabel(_hotkey_display_name(current_hk))
-    dialog._hotkey_pill.setObjectName("HotkeyPill")
-    dialog._hotkey_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    dialog._hotkey_pill.setFixedHeight(44)
-    lay.addWidget(dialog._hotkey_pill)
-
-    btn_row = QHBoxLayout()
-    btn_row.setSpacing(8)
-
-    dialog._hotkey_record_btn = QPushButton("🎤 Record Hotkey")
-    dialog._hotkey_record_btn.setObjectName("RecordHotkeyBtn")
-    dialog._hotkey_record_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    dialog._hotkey_record_btn.setFixedHeight(38)
-    dialog._hotkey_record_btn.clicked.connect(lambda: _start_hotkey_capture(dialog))
-    btn_row.addWidget(dialog._hotkey_record_btn)
-
-    dialog._hotkey_cancel_btn = QPushButton("Cancel")
-    dialog._hotkey_cancel_btn.setObjectName("CancelBtn")
-    dialog._hotkey_cancel_btn.setFixedHeight(38)
-    dialog._hotkey_cancel_btn.setVisible(False)
-    dialog._hotkey_cancel_btn.clicked.connect(lambda: _cancel_hotkey_capture(dialog))
-    btn_row.addWidget(dialog._hotkey_cancel_btn)
-
-    lay.addLayout(btn_row)
-
-    dialog._hotkey_status = QLabel("")
-    dialog._hotkey_status.setObjectName("FieldHint")
-    dialog._hotkey_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    lay.addWidget(dialog._hotkey_status)
-
-    lay.addSpacing(4)
-
-    hk_note = QLabel(
-        "Works globally across all your apps. You can change this anytime in Settings."
+    frame, content = section()
+    content.addWidget(label("Your dictation shortcut", "SectionTitle"))
+    content.addWidget(
+        label(
+            "Click the field and press a key combination. Choose a shortcut that does not conflict with your other apps."
+        )
     )
-    hk_note.setObjectName("StepBody")
-    hk_note.setWordWrap(True)
-    hk_note.setStyleSheet("font-size: 11px; color: #5A5A60;")
-    lay.addWidget(hk_note)
-
-    lay.addSpacing(4)
-
-    # ── Privacy notice ──────────────────────────────────────────────
-    privacy_frame = QFrame()
-    privacy_frame.setObjectName("FeatureRow")
-    privacy_frame.setStyleSheet(
-        "QFrame#FeatureRow { background: rgba(251,191,36,8); "
-        "border: 1px solid rgba(251,191,36,25); border-radius: 8px; }"
+    current = dialog._config.get("hotkey", "f9") if dialog._config else "f9"
+    current = current if isinstance(current, str) and current else "f9"
+    dialog._hotkey_edit = QKeySequenceEdit(QKeySequence(current))
+    dialog._hotkey_edit.setAccessibleName("Dictation shortcut")
+    dialog._hotkey_edit.setMaximumSequenceLength(1)
+    dialog._hotkey_edit.keySequenceChanged.connect(dialog._hotkey_changed)
+    content.addWidget(dialog._hotkey_edit)
+    dialog._hotkey_status = label(
+        "Shortcut registration is checked when dictation starts.", "FieldHint"
     )
-    pl = QHBoxLayout(privacy_frame)
-    pl.setContentsMargins(10, 6, 10, 6)
-    pl.setSpacing(8)
-    icon_l = QLabel("🔒")
-    icon_l.setObjectName("FeatureIcon")
-    icon_l.setFixedWidth(24)
-    pl.addWidget(icon_l)
-    priv_txt = QVBoxLayout()
-    priv_txt.setSpacing(1)
-    priv_title = QLabel("Privacy Notice")
-    priv_title.setObjectName("FeatureTitle")
-    priv_title.setStyleSheet("color: rgba(251,191,36,200); font-size: 11px;")
-    priv_body = QLabel(
-        "With cloud keys: audio goes to Groq, text to Gemini. "
-        "Without keys: everything runs locally. No data is sold."
+    content.addWidget(dialog._hotkey_status)
+    layout.addWidget(frame)
+    layout.addWidget(
+        label(
+            "Local transcription runs on your computer. If you configure cloud transcription or formatting, audio or text is sent to the selected provider. You can review providers in Settings.",
+            "StepBody",
+        )
     )
-    priv_body.setObjectName("FeatureSub")
-    priv_body.setWordWrap(True)
-    priv_body.setStyleSheet("color: rgba(160,160,165,200); font-size: 10px;")
-    priv_txt.addWidget(priv_title)
-    priv_txt.addWidget(priv_body)
-    pl.addLayout(priv_txt, 1)
-    lay.addWidget(privacy_frame)
-
-    lay.addStretch()
-    return w
+    layout.addStretch()
+    return widget
 
 
-# ── Step 2: Ready ──────────────────────────────────────────────────
-
-
-def build_step_ready(dialog) -> QWidget:
-    """Build the final 'You're all set!' step."""
-    w = QWidget()
-    w.setStyleSheet("background: transparent;")
-    lay = QVBoxLayout(w)
-    lay.setContentsMargins(0, 0, 0, 0)
-    lay.setSpacing(12)
-
-    num = QLabel("STEP 2 OF 2")
-    num.setObjectName("StepNum")
-    lay.addWidget(num)
-    lay.addSpacing(4)
-
-    title = QLabel("You're all set!")
-    title.setObjectName("StepTitle")
-    lay.addWidget(title)
-    lay.addSpacing(12)
-
-    body = QLabel(
-        "Click any text field, press your hotkey, and start speaking.\n\n"
-        "Your voice will be transcribed and typed instantly, "
-        "with Smart Formatting for perfectly polished output.\n\n"
-        "Cloud transcription, API keys, and model settings "
-        "can be configured in the Settings panel anytime."
+def build_step_audio(dialog):
+    widget, layout = _step(
+        2,
+        "Check your microphone",
+        "Speak normally during a short input test. The test reads your selected microphone and does not save the audio.",
     )
-    body.setObjectName("StepBody")
-    body.setWordWrap(True)
-    lay.addWidget(body)
-
-    lay.addStretch()
-    return w
-
-
-# ── Hotkey capture helpers ────────────────────────────────────────
-
-
-def _hotkey_display_name(hotkey_str: str) -> str:
-    """Convert internal hotkey string to user-friendly display name.
-
-    Examples:
-        'tab' → 'Tab'
-        'ctrl+shift+k' → 'Ctrl+Shift+K'
-        'f9' → 'F9'
-        'alt+space' → 'Alt+Space'
-    """
-    if not hotkey_str:
-        return "Tab"
-    parts = hotkey_str.lower().split("+")
-    display_parts = []
-    for p in parts:
-        if p in ("ctrl", "shift", "alt", "meta"):
-            display_parts.append(p.capitalize())
-        elif p.startswith("f") and p[1:].isdigit():
-            display_parts.append(p.upper())
-        elif len(p) == 1:
-            display_parts.append(p.upper())
-        else:
-            display_parts.append(p.capitalize())
-    return "+".join(display_parts) if display_parts else hotkey_str
-
-
-def _start_hotkey_capture(dialog):
-    """Start hotkey capture mode in a background thread."""
-    dialog._hotkey_record_btn.setEnabled(False)
-    dialog._hotkey_record_btn.setText("Listening…")
-    dialog._hotkey_cancel_btn.setVisible(True)
-    dialog._hotkey_status.setText("Press your desired key combination now")
-    dialog._hotkey_status.setObjectName("StatusOk")
-
-    def _capture():
-        result = None
-        error_msg = ""
-        try:
-            from plat import get_hotkey_handler
-
-            HotkeyHandlerClass = get_hotkey_handler()
-            result = HotkeyHandlerClass.capture_hotkey(timeout=8.0)
-        except Exception as exc:
-            error_msg = str(exc)
-
-        def _apply_result():
-            if getattr(dialog, "_closing", False):
-                return
-            try:
-                if error_msg:
-                    dialog._hotkey_status.setText(f"Error: {error_msg}")
-                    dialog._hotkey_status.setObjectName("StatusError")
-                elif result:
-                    dialog._config.set("hotkey", result)
-                    dialog._hotkey_pill.setText(_hotkey_display_name(result))
-                    dialog._hotkey_status.setText(f"Set to: {_hotkey_display_name(result)}")
-                    dialog._hotkey_status.setObjectName("StatusOk")
-                else:
-                    dialog._hotkey_status.setText("Cancelled. Try again or use Settings to change.")
-                    dialog._hotkey_status.setObjectName("FieldHint")
-                dialog._hotkey_record_btn.setEnabled(True)
-                dialog._hotkey_record_btn.setText("🎤 Record Hotkey")
-                dialog._hotkey_cancel_btn.setVisible(False)
-            except RuntimeError:
-                pass  # widget already destroyed
-
-        QTimer.singleShot(0, _apply_result)
-
-    t = threading.Thread(target=_capture, daemon=True)
-    t.start()
+    frame, content = section()
+    dialog._audio_device_label = label(
+        str(dialog._config.get("microphone_device", "") or "System default microphone")
+        if dialog._config
+        else "System default microphone",
+        "SectionTitle",
+    )
+    content.addWidget(dialog._audio_device_label)
+    dialog._audio_meter = QProgressBar()
+    dialog._audio_meter.setRange(0, 100)
+    dialog._audio_meter.setValue(0)
+    dialog._audio_meter.setTextVisible(False)
+    dialog._audio_meter.setAccessibleName("Microphone input level")
+    content.addWidget(dialog._audio_meter)
+    dialog._audio_status = label("Not checked. You can continue and test later.", "FieldHint")
+    content.addWidget(dialog._audio_status)
+    controls = QHBoxLayout()
+    dialog._audio_test_btn = button("Test microphone", dialog._test_microphone)
+    controls.addWidget(dialog._audio_test_btn)
+    dialog._audio_stop_btn = button("Stop test", dialog._stop_audio_test)
+    dialog._audio_stop_btn.setVisible(False)
+    controls.addWidget(dialog._audio_stop_btn)
+    controls.addStretch()
+    content.addLayout(controls)
+    layout.addWidget(frame)
+    if sys.platform == "darwin":
+        guidance = "In System Settings, open Privacy & Security. Allow Microphone access for Rota. Accessibility access is also needed to insert text into other apps. Return here to recheck access."
+    elif sys.platform == "win32":
+        guidance = "In Windows Settings, open Privacy & security → Microphone. Turn on microphone access and access for desktop apps. Return here and test again after making changes."
+    else:
+        guidance = "Check your system sound input and desktop permission prompts. Wayland may require a desktop portal or supported compositor for shortcuts and typing. A microphone test does not verify text insertion."
+    layout.addWidget(label(guidance, "StepBody"))
+    dialog._permission_status = label("Microphone permission has not been checked.", "FieldHint")
+    layout.addWidget(dialog._permission_status)
+    layout.addStretch()
+    return widget
 
 
-def _cancel_hotkey_capture(dialog):
-    """Cancel ongoing hotkey capture."""
-    dialog._hotkey_record_btn.setEnabled(True)
-    dialog._hotkey_record_btn.setText("🎤 Record Hotkey")
-    dialog._hotkey_cancel_btn.setVisible(False)
-    dialog._hotkey_status.setText("Cancelled. Try again or use Settings to change.")
-    dialog._hotkey_status.setObjectName("FieldHint")
+def build_step_practice(dialog):
+    widget, layout = _step(
+        3,
+        "Try one sentence",
+        "Keep this field focused and use your shortcut. For example: “I will send the notes after our meeting.”",
+    )
+    dialog._practice_input = QTextEdit()
+    dialog._practice_input.setAccessibleName("Dictation practice text")
+    dialog._practice_input.setPlaceholderText("Your real dictation result appears here.")
+    dialog._practice_input.setMinimumHeight(150)
+    layout.addWidget(dialog._practice_input, 1)
+    dialog._practice_status = label(
+        "Not tried. Typing in this field does not verify dictation.", "FieldHint"
+    )
+    layout.addWidget(dialog._practice_status)
+    dialog._practice_btn = button("Start practice", dialog._start_practice, primary=True)
+    layout.addWidget(dialog._practice_btn)
+    layout.addWidget(
+        label(
+            "Practice uses your configured transcription and formatting providers. You can skip practice and return later.",
+            "StepBody",
+        )
+    )
+    return widget
+
+
+def build_step_ready(dialog):
+    widget, layout = _step(
+        4,
+        "Your setup, at a glance",
+        "Checked items reflect tests you completed in this session. You can revisit setup from Settings.",
+    )
+    frame, content = section()
+    dialog._ready_shortcut = label("Shortcut", "SectionTitle")
+    dialog._ready_audio = label("Microphone: not checked")
+    dialog._ready_practice = label("Dictation practice: not checked")
+    content.addWidget(dialog._ready_shortcut)
+    content.addWidget(dialog._ready_audio)
+    content.addWidget(dialog._ready_practice)
+    layout.addWidget(frame)
+    dialog._ready_note = label(
+        "Setup is not yet verified. Choose Set up later to open Rota without marking setup complete.",
+        "StepBody",
+    )
+    layout.addWidget(dialog._ready_note)
+    layout.addStretch()
+    return widget

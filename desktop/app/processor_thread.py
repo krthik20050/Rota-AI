@@ -41,7 +41,7 @@ FAILURE_MESSAGES: dict[str, str] = {
 
 
 class ProcessorThread(QThread):
-    """Background thread for chunked transcription and AI cleanup.
+    """Decode paused phrases during capture, then clean the complete transcript.
 
     Every failure path emits ``error`` with a human-readable failure_code
     so the UI can show a specific toast instead of a generic message.
@@ -51,29 +51,25 @@ class ProcessorThread(QThread):
     completed = Signal(str, str, bool, str, float, float, bool, str)
     error = Signal(str, str, str, str)  # (err_msg, correlation_id, traceback, failure_code)
 
-    _SPEECH_RMS = 0.015
-    _SILENCE_CHUNKS = 6
-    _MIN_SEGMENT_CHUNKS = 8
-    # Streaming transcription: transcribe every ~3 seconds when Groq is active
-    # (fast API, <1s per call on short clips) so the user sees partial text
-    # arriving during recording and only the last <3s tail needs transcribing
-    # after stop — achieving Wispr Flow-level latency.
-    # 3s segments provide enough phonetic context for accurate transcription
-    # while still feeling responsive. Raised from 1s after quality regression reports:
-    # 1s clips caused Whisper to hallucinate due to insufficient context.
-    # Falls back to ~55s intervals for local Whisper (slow CPU inference).
-    _STREAM_FLUSH_INTERVAL_GROQ = int(3.0 * 16000)  # 48000 samples = ~3s
-    _STREAM_FLUSH_INTERVAL_LOCAL = int(55.0 * 16000)  # 880000 samples = ~55s
-    # Minimum audio to accumulate before a streaming flush fires (~3s).
-    # Short utterances (<3s) skip streaming flushes entirely — they get a
-    # single transcription call on stop, cutting latency in half.
-    _MIN_STREAM_SAMPLES = int(3.0 * 16000)  # 48000 samples = ~3s
+    _SILENCE_PEAK = 1e-6
 
-    def __init__(self, session, transcriber, ai_processor=None, live_transcription_enabled=True):
+    def __init__(
+        self,
+        session,
+        transcriber,
+        ai_processor=None,
+        live_transcription_enabled=True,
+        recovery_store=None,
+        retry_id=None,
+        inference_process=None,
+    ):
         super().__init__()
         self.session = session
         self.transcriber = transcriber
         self.ai_processor = ai_processor
+        self.recovery_store = recovery_store
+        self.retry_id = retry_id
+        self.inference_process = inference_process
         self.live_transcription_enabled = live_transcription_enabled
         self.correlation_id = session.id
         # Exposed for debug window memory diagnostic
@@ -82,103 +78,21 @@ class ProcessorThread(QThread):
 
     @property
     def stream_buffer_memory_mb(self) -> float:
-        """Current stream buffer memory in MB (int16 = 2 bytes per sample)."""
-        return (self.stream_buffer_samples * 2) / (1024.0 * 1024.0)
+        """Retained capture buffer in MB (float32 = 4 bytes per sample)."""
+        return (self.stream_buffer_samples * 4) / (1024.0 * 1024.0)
 
-    @property
-    def _effective_flush_interval(self) -> int:
-        """
-        Use 1s intervals when Groq is fast (very tiny tail on stop, ~Wispr Flow latency).
-        Use 55s intervals for local Whisper (avoids backlog from slow CPU inference).
-        """
-        if (
-            hasattr(self.transcriber, "active_backend")
-            and self.transcriber.active_backend == "groq"
-        ):
-            return self._STREAM_FLUSH_INTERVAL_GROQ
-        return self._STREAM_FLUSH_INTERVAL_LOCAL
-
-    def _finalize_segment(self, segment_chunks, partial_segments):
-        if not segment_chunks:
-            return segment_chunks, partial_segments
-
-        # If live feedback is disabled, don't waste CPU doing greedy partial decodes
-        if not self.live_transcription_enabled:
-            return [], partial_segments
-
-        try:
-            audio = np.concatenate(segment_chunks).astype(np.float32, copy=False)
-            text = self.transcriber.transcribe_array_local_fast(audio).strip()
-            if text:
-                partial_segments.append(text)
-                self.partial.emit(" ".join(partial_segments), str(self.correlation_id or ""))
-        except Exception:
-            pass  # Partial transcription failure is non-fatal
-        return [], partial_segments
-
-    def _flush_stream_segment(
-        self,
-        buffer_chunks: list,
-        out_texts: list,
-        app_ctx,
-        thread_logger,
-    ) -> bool:
-        """
-        Transcribe one streaming segment and append to out_texts.
-
-        Returns True on success (text was transcribed and emitted), False on
-        failure so the caller can decide whether to clear the buffer.
-        On failure the buffer is kept intact so the audio is NOT lost — the
-        next flush cycle will retry on the accumulated data.
-
-        This is the heart of the streaming memory optimization — instead of
-        accumulating the entire recording into one giant array, we transcribe
-        in chunks so peak memory stays at ~7MB per segment rather than ~230MB+
-        for a 60-minute recording.
-        """
-        if not buffer_chunks:
-            return True  # Nothing to do is not a failure
-        try:
-            segment_audio = np.concatenate(buffer_chunks).astype(np.float32, copy=False)
-            # No per-segment VAD — Whisper handles silence internally.
-            # Per-segment VAD would strip segment boundaries, losing words
-            # that straddle them.
-            text, backend = self.transcriber.transcribe_array_with_backend(
-                segment_audio, app_context=app_ctx
-            )
-            text = (text or "").strip()
-            if text:
-                out_texts.append(text)
-                if backend:
-                    self._backends_used.add(backend)
-                self.partial.emit(" ".join(out_texts), str(self.correlation_id or ""))
-            return True
-        except Exception:
-            thread_logger.warning("stream_segment_transcribe_failed", exc_info=True)
-        return False
+    def _check_cancelled(self):
+        if self.isInterruptionRequested():
+            raise RuntimeError("processing cancelled")
 
     def run(self):
         thread_logger = logger.bind(correlation_id=self.correlation_id)
         processing_start = time.perf_counter()
         log_event("processing_start", correlation_id=self.correlation_id)
+        stream = None
         try:
-            transcription_start = time.perf_counter()
-            stream_buffer = []
-            stream_sample_count = 0
-            stream_texts = []
-            self._backends_used: set[str] = set()
-            segment_chunks = []
-            partial_segments = []
-            silence_run = 0
-            # Accumulate ALL audio for a final full-context transcription.
-            # Streaming transcribes 3s fragments independently (no cross-segment
-            # context), causing Whisper to hallucinate. By keeping the full audio
-            # and transcribing it in one shot at the end, we give Whisper/Groq
-            # complete context — dramatically improving accuracy.
-            _full_audio_chunks: list[np.ndarray] = []
+            audio_chunks: list[np.ndarray] = []
 
-            # Resolve app context early — needed for streaming transcription.
-            # session.app_context is captured at recording start so it's safe.
             app_ctx = self.session.app_context
             if app_ctx is None:
                 from injection.app_detector import get_active_app
@@ -193,75 +107,47 @@ class ProcessorThread(QThread):
             )
             app_category = getattr(app_ctx, "category", "") or ""
             is_prompt = bool(app_category == "prompt")
-            if is_prompt:
-                thread_logger.info(
-                    "prompt_context_detected_skipping_ai_cleanup",
-                    app_name=app_ctx.app_name,
-                    process=app_ctx.process_name,
+            # Only digital silence is safe to discard before recognition.
+            # Quiet speech must reach ASR and the recovery journal.
+            _had_speech = self.retry_id is not None
+
+            recognize_args = {}
+            if self.inference_process is not None:
+                recognize_args["recognize"] = (
+                    lambda audio, context: self.inference_process.transcribe(
+                        self.transcriber, audio, context, self._check_cancelled
+                    )
+                )
+            if self.live_transcription_enabled and not self.retry_id:
+                from audio.live_segments import LiveSegments
+
+                stream = LiveSegments(
+                    lambda audio: self.transcriber.transcribe_array_with_backend(
+                        audio, app_context=app_ctx, **recognize_args
+                    ),
+                    self._check_cancelled,
+                    thread_logger,
+                    on_progress=lambda partial_text: self.partial.emit(
+                        partial_text, str(self.correlation_id or "")
+                    ),
                 )
 
-            # Track whether ANY chunk had speech-level audio — if the entire
-            # recording is silence, we skip the transcription API call entirely
-            # and emit empty immediately, avoiding wasted time and API quota.
-            _had_speech = False
-
-            for chunk in self.session.iter_chunks():
-                if self.isInterruptionRequested():
-                    raise RuntimeError("processing cancelled")
-
-                stream_buffer.append(chunk)
-                stream_sample_count += len(chunk)
-                self.stream_buffer_samples = stream_sample_count
-
-                # Accumulate ALL chunks for final full-context transcription.
-                # Memory: 60s recording at 16kHz float32 = ~3.8 MB — well within budget.
-                _full_audio_chunks.append(chunk)
-
-                # Expose total recording sample count for debug window
+            for chunk in () if self.retry_id else self.session.iter_chunks():
+                self._check_cancelled()
+                audio_chunks.append(chunk)
                 self._total_recording_samples += len(chunk)
-
-                # Partial transcription (live feedback via greedy decode, unchanged)
-                rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) if len(chunk) else 0.0
-                if rms >= self._SPEECH_RMS:
+                self.stream_buffer_samples = self._total_recording_samples
+                peak = float(np.max(np.abs(chunk))) if len(chunk) else 0.0
+                if peak > self._SILENCE_PEAK:
                     _had_speech = True
-                    segment_chunks.append(chunk)
-                    silence_run = 0
-                elif segment_chunks:
-                    segment_chunks.append(chunk)
-                    silence_run += 1
-                    if (
-                        silence_run >= self._SILENCE_CHUNKS
-                        and len(segment_chunks) >= self._MIN_SEGMENT_CHUNKS
-                    ):
-                        segment_chunks, partial_segments = self._finalize_segment(
-                            segment_chunks, partial_segments
-                        )
-                        silence_run = 0
-                else:
-                    silence_run = 0
+                if stream and not self.session.stop_event.is_set():
+                    stream.feed(audio_chunks, self._total_recording_samples)
 
-                # Flush streaming buffer at dynamic intervals (1s for Groq, 55s for local).
-                # For Groq: transcribe small segments during recording so the user sees
-                # partial text arriving in ~1s bursts. On stop, only the final <1s tail
-                # is left — achieving Wispr Flow-level latency.
-                # Only clear the buffer on success so failed segments aren't lost.
-                # Minimum accumulation guard: only apply BEFORE the first flush so very
-                # short recordings (<3s) skip streaming entirely and get one call on stop.
-                # After the first flush, subsequent flushes fire at the normal interval.
-                # stream_texts is empty before the first flush, so it works as the gate.
-                if stream_sample_count >= self._effective_flush_interval and (
-                    stream_texts or stream_sample_count >= self._MIN_STREAM_SAMPLES
-                ):
-                    ok = self._flush_stream_segment(
-                        stream_buffer, stream_texts, app_ctx, thread_logger
-                    )
-                    if ok:
-                        stream_buffer = []
-                        stream_sample_count = 0
-                        self.stream_buffer_samples = 0
-
-            # Early empty: if NO chunk had speech-level audio, skip the
-            # transcription API call entirely — saves time and API quota.
+            self._check_cancelled()
+            # Capture time is not ASR latency. Start only once the stop sentinel
+            # has been consumed, including concatenation in the processing cost.
+            transcription_start = time.perf_counter()
+            # Skip model work only when every captured chunk is digital silence.
             if not _had_speech:
                 transcription_seconds = time.perf_counter() - transcription_start
                 log_event(
@@ -283,53 +169,55 @@ class ProcessorThread(QThread):
                 )
                 return
 
-            # Finalize remaining partial segments (live feedback)
-            segment_chunks, partial_segments = self._finalize_segment(
-                segment_chunks, partial_segments
-            )
-
-            # Flush final stream buffer (on stop — <1s tail for Groq, <55s for local)
-            if stream_buffer:
-                self._flush_stream_segment(stream_buffer, stream_texts, app_ctx, thread_logger)
-                stream_buffer = []
-
-            # ── FINAL TRANSCRIPTION: full audio, one shot ────────────────
-            # This is THE quality fix. Streaming fragments (even at 3s) are
-            # transcribed independently with zero cross-segment context, causing
-            # Whisper to hallucinate. Transcribing the FULL audio gives the model
-            # complete phonetic/semantic context → dramatically better accuracy.
-            # The streaming results above are only used for LIVE partial display.
-            _full_transcript: str | None = None
-            _full_backend: str | None = None
-            if _full_audio_chunks and _had_speech:
-                try:
-                    _full_audio = np.concatenate(_full_audio_chunks).astype(np.float32, copy=False)
-                    _result = self.transcriber.transcribe_array(_full_audio, app_context=app_ctx)
-                    _full_transcript = (_result or "").strip()
-                    if _full_transcript:
-                        thread_logger.info(
-                            "full_audio_transcription_ok",
-                            chars=len(_full_transcript),
-                            original_samples=len(_full_audio),
-                        )
-                except Exception as _exc:
-                    thread_logger.warning(
-                        "full_audio_transcription_failed",
-                        error=str(_exc)[:80],
-                        exc_info=True,
-                    )
-
-            # Use full-context transcription if available, else fall back to
-            # streamed fragments (which were only used for partial display).
-            if _full_transcript:
-                raw_text = _full_transcript
-                backend_used = "full_audio"
+            if self.retry_id:
+                full_audio, _, progress = self.recovery_store.load(self.retry_id)
+                self.session.recovery_id = self.retry_id
+                self.session.recovery_saved = True
             else:
-                raw_text = " ".join(t for t in stream_texts if t).strip()
-                backend_used = "+".join(sorted(self._backends_used)) if self._backends_used else ""
-                # Safety fallback: use live partial segments
-                if not raw_text and self.live_transcription_enabled:
-                    raw_text = " ".join(partial_segments).strip()
+                full_audio = np.concatenate(audio_chunks).astype(np.float32, copy=False)
+                progress = None
+                if self.recovery_store is not None:
+                    self.session.recovery_id = self.session.id
+                    metadata = {
+                        "app_context": {
+                            key: getattr(app_ctx, key, "")
+                            for key in ("app_name", "process_name", "tone", "category")
+                        },
+                        "field_text": getattr(self.session, "field_text", ""),
+                        "writing_mode": getattr(self.session, "writing_mode", None),
+                        "ai_provider": getattr(self.session, "ai_provider", None),
+                        "ai_enabled": self.ai_processor is not None,
+                        "duration_seconds": len(full_audio) / 16000,
+                    }
+                    progress = self.recovery_store.create(self.session.id, full_audio, metadata)
+                    self.session.recovery_saved = True
+            audio_chunks.clear()
+
+            def checkpoint(candidate):
+                self._check_cancelled()
+                self.recovery_store.checkpoint(self.session.recovery_id, candidate)
+                self.session.raw_text = " ".join(candidate["texts"])
+
+            # Save full audio before waiting on any in-flight provider. Only
+            # advance the recovery cursor after a successful phrase.
+            if stream:
+                stream.collect()
+                if stream.progress["next_sample"]:
+                    if progress is not None:
+                        checkpoint(stream.progress)
+                    progress = stream.progress
+            recovery_args = dict(recognize_args)
+            if progress is not None:
+                recovery_args["progress"] = progress
+                if self.recovery_store is not None:
+                    recovery_args["checkpoint"] = checkpoint
+            raw_text, backend_used = self.transcriber.transcribe_array_with_backend(
+                full_audio, app_context=app_ctx, **recovery_args
+            )
+            raw_text = (raw_text or "").strip()
+            del full_audio
+            self.stream_buffer_samples = 0
+            self._check_cancelled()
 
             transcription_seconds = time.perf_counter() - transcription_start
             self.session.raw_text = raw_text
@@ -341,6 +229,8 @@ class ProcessorThread(QThread):
             )
 
             if not raw_text:
+                if self.recovery_store is not None and self.session.recovery_saved:
+                    self.recovery_store.complete(self.session.recovery_id, "")
                 self.completed.emit(
                     "",
                     "",
@@ -353,33 +243,44 @@ class ProcessorThread(QThread):
                 )
                 return
 
-            # AI cleanup — passthrough if ai_processor not set
-            # For prompt contexts (ChatGPT, Claude, etc.), skip AI cleanup entirely
-            # to preserve the user's dictated prompt verbatim.
+            # Prompt editors use the configured mode but keep existing chat private.
             ai_start = time.perf_counter()
             ai_failed = False
-            if is_prompt:
-                cleaned_text = raw_text
-                thread_logger.debug(
-                    "ai_cleanup_skipped_prompt_context",
-                    chars=len(raw_text),
-                )
-            elif self.ai_processor is not None:
+            if self.ai_processor is not None:
                 try:
-                    cleaned_text = self.ai_processor.process_text(
+                    rewrite = self.ai_processor.process_text
+                    if self.inference_process is not None:
+
+                        def rewrite(text, **kwargs):
+                            return self.inference_process.rewrite(
+                                self.ai_processor, text, self._check_cancelled, **kwargs
+                            )
+
+                    cleaned_text = rewrite(
                         raw_text,
                         correlation_id=self.correlation_id,
                         app_context=app_ctx,
-                        field_text=getattr(self.session, "field_text", ""),
+                        field_text="" if is_prompt else getattr(self.session, "field_text", ""),
+                        writing_mode=getattr(self.session, "writing_mode", None),
+                        ai_provider=getattr(self.session, "ai_provider", None),
                     )
+                    self.session.ai_cleaned = isinstance(
+                        getattr(self.ai_processor, "last_learnable_result", None), str
+                    )
+                except TimeoutError:
+                    raise
                 except Exception:
+                    self._check_cancelled()
                     thread_logger.error("ai_cleanup_failed_using_raw", exc_info=True)
                     cleaned_text = raw_text
                     ai_failed = True
             else:
                 cleaned_text = raw_text
             ai_seconds = time.perf_counter() - ai_start
+            self._check_cancelled()
             self.session.cleaned_text = cleaned_text
+            if self.recovery_store is not None and getattr(self.session, "recovery_saved", False):
+                self.recovery_store.complete(self.session.recovery_id, cleaned_text)
 
             log_event(
                 "processing_success",
@@ -403,6 +304,8 @@ class ProcessorThread(QThread):
             failure_code = FAIL_UNKNOWN
             if "cancelled" in err_text.lower():
                 failure_code = FAIL_CANCELLED
+            elif isinstance(exc, TimeoutError):
+                failure_code = FAIL_TIMEOUT
             thread_logger.error(
                 "processing_failed",
                 failure_code=failure_code,
@@ -423,16 +326,42 @@ class ProcessorThread(QThread):
                 str(failure_code),
             )
 
+        finally:
+            if stream:
+                stream.close()
+            self.stream_buffer_samples = 0
+
 
 class TranscriberLoadThread(QThread):
     loaded = Signal(object, str, str, float)
     error = Signal(str, str)
 
-    def __init__(self, model_size, cpu_threads=0, transcription_quality="balanced"):
+    def __init__(
+        self,
+        model_size,
+        cpu_threads=0,
+        transcription_quality="balanced",
+        inference_process=None,
+        ai_processor=None,
+    ):
         super().__init__()
+        self.inference_process = inference_process
+        self.ai_processor = ai_processor
         self.model_size = model_size
         self.cpu_threads = cpu_threads
         self.transcription_quality = transcription_quality
+
+    def _prepare(self, transcriber):
+        if self.inference_process is None:
+            return
+
+        def check_cancelled():
+            if self.isInterruptionRequested():
+                raise RuntimeError("Model preparation cancelled")
+
+        transcriber.local_ready = self.inference_process.prepare(
+            transcriber, check_cancelled, ai=self.ai_processor
+        )
 
     def run(self):
         try:
@@ -443,6 +372,7 @@ class TranscriberLoadThread(QThread):
                     cpu_threads=self.cpu_threads,
                     transcription_quality=self.transcription_quality,
                 )
+                self._prepare(transcriber)
                 self.loaded.emit(
                     transcriber, self.model_size, self.model_size, time.perf_counter() - load_start
                 )
@@ -455,6 +385,7 @@ class TranscriberLoadThread(QThread):
                         cpu_threads=self.cpu_threads,
                         transcription_quality=self.transcription_quality,
                     )
+                    self._prepare(transcriber)
                     self.loaded.emit(
                         transcriber, self.model_size, "base", time.perf_counter() - load_start
                     )

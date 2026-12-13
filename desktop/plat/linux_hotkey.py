@@ -516,12 +516,14 @@ class HotkeyHandler:
         start_callback: Callable[[], None] | None = None,
         stop_callback: Callable[[], None] | None = None,
         error_callback: Callable[[Exception], None] | None = None,
+        cancel_callback: Callable[[], None] | None = None,
     ):
         self.hotkey = (hotkey or "f9").lower()
         self._hotkey_mods, self._hotkey_main = _parse_hotkey_str(self.hotkey)
         self.mode = mode
         self.start_callback = start_callback
         self.stop_callback = stop_callback
+        self.cancel_callback = cancel_callback
         self.error_callback = error_callback
 
         self.backend = None
@@ -568,6 +570,25 @@ class HotkeyHandler:
         self._extra_hotkeys.append((mods, main, callback))
         logger.info("extra_hotkey_added", hotkey=hotkey_str)
 
+    def reset_recording(self):
+        """Reset capture state without emitting a stop action."""
+        with self._lock:
+            self._is_recording = False
+            self._is_key_pressed = False
+            self._press_time = None
+            self._started_this_press = False
+
+    def _handle_cancel(self):
+        with self._lock:
+            active = self._is_recording
+            if active:
+                self._is_recording = False
+                self._is_key_pressed = False
+                self._press_time = None
+                self._started_this_press = False
+        if active and self.cancel_callback:
+            self.cancel_callback()
+
     def set_mode(self, mode: str) -> None:
         if mode not in (self.MODE_HOLD, self.MODE_TOGGLE):
             return
@@ -601,7 +622,9 @@ class HotkeyHandler:
         # ── Check for forced backend override ─────────────────────────────
         forced_backend = os.environ.get("ROTA_HOTKEY_BACKEND", "auto").lower().strip()
         if forced_backend not in ("auto", "pynput", "portal", "evdev"):
-            logger.warning("invalid_hotkey_backend_override,falling_back_to_auto", value=forced_backend)
+            logger.warning(
+                "invalid_hotkey_backend_override,falling_back_to_auto", value=forced_backend
+            )
             forced_backend = "auto"
 
         # ── If a specific backend is forced, try only that one ────────────
@@ -668,9 +691,8 @@ class HotkeyHandler:
 
         # ── Auto mode: pick best available ───────────────────────────────
         on_x11 = bool(os.environ.get("DISPLAY"))
-        on_wayland = (
-            os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
-            or bool(os.environ.get("WAYLAND_DISPLAY"))
+        on_wayland = os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(
+            os.environ.get("WAYLAND_DISPLAY")
         )
 
         # ------------------------------------------------------------------
@@ -679,10 +701,7 @@ class HotkeyHandler:
         if on_x11 and _pynput_available is not None:
             logger.info(
                 "X11_detected_trying_pynput_first",
-                hint=(
-                    "pynput uses XGrabKey — only captures the hotkey, "
-                    "no keyboard freeze."
-                ),
+                hint=("pynput uses XGrabKey — only captures the hotkey, no keyboard freeze."),
             )
             if self._start_pynput_listener():
                 return True
@@ -844,6 +863,9 @@ class HotkeyHandler:
                 return False
             name = _pynput_key_name(key)
             if name is None:
+                return
+            if name in {"esc", "escape"}:
+                self._handle_cancel()
                 return
             is_mod = name in ("ctrl", "shift", "alt", "meta")
             if is_mod:
@@ -1078,6 +1100,9 @@ class HotkeyHandler:
         is_mod = name in ("ctrl", "shift", "alt", "meta")
 
         if key_state == 1:  # key down
+            if name in {"esc", "escape"}:
+                self._handle_cancel()
+                return
             if is_mod:
                 self._held_mods.add(name)
 

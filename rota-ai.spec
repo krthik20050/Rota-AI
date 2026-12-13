@@ -2,7 +2,9 @@
 # PyInstaller spec for Rota AI
 # Build: pyinstaller rota-ai.spec
 
+import os
 import sys
+from PyInstaller.utils.hooks import collect_data_files
 import re
 from pathlib import Path
 
@@ -34,10 +36,7 @@ common_hiddenimports = [
     # sounddevice
     "sounddevice",
     "_sounddevice_data",
-    # torch
-    "torch",
-    "torch.nn",
-    "torch.jit",
+    "faster_whisper.vad",
     # faster-whisper / ctranslate2
     "faster_whisper",
     "ctranslate2",
@@ -49,6 +48,7 @@ common_hiddenimports = [
     "noisereduce",
     "dotenv",
     "groq",
+    "httpx",
     "psutil",
     # Dynamic platform factory imports
     "plat",
@@ -63,6 +63,8 @@ if IS_WINDOWS:
         "pynput._util.win32",
         "keyboard",
         # pywin32
+        "win32com.propsys.propsys",
+        "win32com.propsys.pscon",
         "win32api",
         "win32con",
         "win32gui",
@@ -98,13 +100,19 @@ elif IS_LINUX:
         "plat.linux_window",
     ]
 
+speech_data = collect_data_files("faster_whisper", includes=["assets/*.onnx"])
+if IS_WINDOWS and os.environ.get("ROTA_BASE_EN_DIR"):
+    weights = Path(os.environ["ROTA_BASE_EN_DIR"])
+    for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
+        speech_data.append((str(weights / name), "models/base.en"))
+
 block_cipher = None
 
 a = Analysis(
     [str(ROOT / "desktop" / "app" / "main.py")],
     pathex=[str(DESKTOP)],
     binaries=[],
-    datas=[
+    datas=speech_data + [
         # Desktop sub-packages
         (str(DESKTOP / "ai"),        "ai"),
         (str(DESKTOP / "audio"),     "audio"),
@@ -127,10 +135,10 @@ a = Analysis(
         "PyQt6",
         "PyQt5",
         "PySide2",
-        # Exclude CUDA to keep size manageable (CPU-only build)
-        "torch.cuda",
-        "torch.backends.cuda",
-        "torch.backends.cudnn",
+        # Silero runs through faster-whisper's ONNX runtime.
+        "torch",
+        "torchaudio",
+        "silero_vad",
         # Dev / test only
         "pytest",
         "IPython",
@@ -138,8 +146,6 @@ a = Analysis(
         "matplotlib",
         # Large unused stdlib
         "tkinter",
-        "unittest",
-        "xml.etree",
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,

@@ -278,7 +278,7 @@ def test_audio_controller_pauses_background_browser_audio_when_playing(
 
 
 @patch("groq.Groq")
-def test_transcriber_technical_prompt_stays_prose(mock_groq_class):
+def test_transcriber_does_not_seed_silence_with_editor_instructions(mock_groq_class):
     mock_client = MagicMock()
     mock_response = MagicMock()
     mock_response.text = "clean output"
@@ -292,9 +292,7 @@ def test_transcriber_technical_prompt_stays_prose(mock_groq_class):
     )
 
     assert result == "clean output"
-    prompt = mock_client.audio.transcriptions.create.call_args.kwargs["prompt"]
-    assert "Code snippets, programming syntax" not in prompt
-    assert "Do not invent code snippets" in prompt
+    assert "prompt" not in mock_client.audio.transcriptions.create.call_args.kwargs
 
 
 # ==============================================================================

@@ -1,0 +1,7 @@
+{
+  "scope": "offscreen source, first-run setup, no speech model loaded",
+  "startup_to_constructed_ms": 1498.4,
+  "rss_mib": 133.6,
+  "idle_cpu_percent_three_seconds": 0.0,
+  "source_smoke_exit": 0
+}

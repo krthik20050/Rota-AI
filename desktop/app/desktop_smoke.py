@@ -38,7 +38,9 @@ def run_desktop_smoke() -> int:
                 nonlocal steps
                 try:
                     gc.collect()
-                    window._select_page(("home", "insights", "settings")[steps % 3])
+                    window._select_page(
+                        tuple(window.page_indexes)[steps % len(window.page_indexes)]
+                    )
                     window.update_metrics(
                         {
                             "today": {"words": 100, "wpm": 120},

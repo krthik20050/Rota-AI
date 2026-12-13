@@ -88,7 +88,7 @@ jobs:
           import sys, os, ast
 
           WINDOWS_ONLY = {
-              'injection.injector', 'injection.field_detector',
+              'tests.test_windows_ux', 'injection.windows_input', 'injection.injector', 'injection.field_detector',
               'injection.field_reader', 'injection.app_detector',
               'audio.hotkey', 'audio.audio_control', 'app.instance_guard',
               'app.hotkey_mixin', 'app.processing_pipeline_mixin',
@@ -163,7 +163,7 @@ jobs:
         shell: cmd
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          pip install PySide6 structlog python-dotenv pyperclip pywin32 psutil groq numpy pytest pynput
+          pip install PySide6 structlog python-dotenv pyperclip pywin32 psutil groq numpy pytest pynput faster-whisper sounddevice
 
       - name: Check imports (Windows)
         shell: cmd

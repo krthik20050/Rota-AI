@@ -8,6 +8,9 @@ from PySide6.QtCore import QObject, Signal
 class HotkeySignalBridge(QObject):
     start_requested = Signal()
     stop_requested = Signal()
+    cancel_requested = Signal()
+    health_report = Signal(object)
+    ui_callback = Signal(object)
 
 
 class DebugLogBridge(QObject):

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -148,11 +149,11 @@ class AppConfig:
     gemini_api_key: str = ""
 
     # ── Hotkey ──────────────────────────────────────────────────────────
-    hotkey: str = "tab"
+    hotkey: str = "f9"
     hotkey_mode: str = "toggle"  # "toggle" | "hold"
 
     # ── Transcription ───────────────────────────────────────────────────
-    model_size: str = "small.en"
+    model_size: str = "base.en"
     transcription_quality: str = "fast"  # "fast" | "balanced" | "accurate"
     live_transcription_enabled: bool = True
     cpu_threads: int = 0  # 0 = auto
@@ -237,9 +238,9 @@ class ConfigManager:
     DEFAULT_CONFIG = {
         "groq_api_key": "",
         "gemini_api_key": "",
-        "hotkey": "tab",
+        "hotkey": "f9",
         "hotkey_mode": "toggle",
-        "model_size": "small.en",
+        "model_size": "base.en",
         "ai_enabled": True,
         "ai_provider": "gemini",
         "bg_audio_control": "pause",
@@ -278,6 +279,7 @@ class ConfigManager:
         self.config_path = config_path
         self.config = self.DEFAULT_CONFIG.copy()
         self.load()
+        self._saved_startup_enabled = bool(self.config.get("startup_enabled", False))
 
     def load(self):
         """Loads configuration from JSON file."""
@@ -315,10 +317,7 @@ class ConfigManager:
             except Exception:
                 logger.exception("Failed to load config file: %s", self.config_path)
 
-        # Migration: "hold" -> "toggle"
-        if self.config.get("hotkey_mode") == "hold":
-            self.config["hotkey_mode"] = "toggle"
-            self.save()
+        # Keep the user's hold/toggle preference across restarts.
 
     def save(self):
         """Saves current configuration to JSON file."""
@@ -336,12 +335,31 @@ class ConfigManager:
                     blob = _encrypt(plaintext, key_name=key)
                     if blob:
                         save_config[key] = blob
-            with open(self.config_path, "w", encoding="utf-8") as f:
-                json.dump(save_config, f, indent=4)
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    dir=os.path.dirname(os.path.abspath(self.config_path)),
+                    delete=False,
+                ) as f:
+                    temporary = f.name
+                    json.dump(save_config, f, indent=4)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(temporary, self.config_path)
+                temporary = None
+            finally:
+                if temporary is not None:
+                    os.unlink(temporary)
 
-            self._handle_startup()
+            startup = bool(self.config.get("startup_enabled", False))
+            if startup != getattr(self, "_saved_startup_enabled", False):
+                self._handle_startup()
+                self._saved_startup_enabled = startup
         except Exception:
             logger.exception("Failed to save config file: %s", self.config_path)
+            raise
 
     def get(self, key, default=None):
         """Gets a configuration value."""

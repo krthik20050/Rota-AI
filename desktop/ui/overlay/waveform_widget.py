@@ -2,24 +2,22 @@
 
 from __future__ import annotations
 
-import time
-
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
 
 class WaveformWidget(QWidget):
     """Fixed-size waveform with asymmetric rise/fall smoothing."""
 
-    BAR_COUNT = 9
-    BAR_W = 3
-    BAR_GAP = 4
-    MIN_H = 4.0
-    MAX_H = 34.0
-    RISE = 0.42
-    FALL = 0.70
+    BAR_COUNT = 13
+    BAR_W = 2
+    BAR_GAP = 2
+    MIN_H = 2.0
+    MAX_H = 16.0
+    RISE = 0.60
+    FALL = 0.26
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -27,10 +25,10 @@ class WaveformWidget(QWidget):
         self._active = False
         self._bar_opacity = 1.0
 
-        self._phases = np.array([i * 0.85 for i in range(self.BAR_COUNT)], dtype=np.float64)
+        self._taper = 1.0 - 0.55 * np.abs(np.linspace(-1.0, 1.0, self.BAR_COUNT))
         self._targets = np.full(self.BAR_COUNT, self.MIN_H, dtype=np.float64)
         self._display = np.full(self.BAR_COUNT, self.MIN_H, dtype=np.float64)
-        self._noise = np.zeros(self.BAR_COUNT, dtype=np.float64)
+
         self._rising = np.zeros(self.BAR_COUNT, dtype=bool)
         self._delta = np.zeros(self.BAR_COUNT, dtype=np.float64)
         self._speed = np.zeros(self.BAR_COUNT, dtype=np.float64)
@@ -47,9 +45,15 @@ class WaveformWidget(QWidget):
 
     def set_audio_level(self, level: float) -> None:
         self._audio_level = max(0.0, min(1.0, float(level)))
+        if self._active and self._timer.isActive():
+            # Each microphone frame pushes one sample through the envelope.
+            self._targets[:-1] = self._targets[1:]
+            self._targets[-1] = self.MIN_H + self._audio_level * (self.MAX_H - self.MIN_H)
 
     def set_active(self, active: bool) -> None:
         self._active = active
+        self._targets.fill(self.MIN_H)
+        self._display.fill(self.MIN_H)
 
     def start(self) -> None:
         if not self._timer.isActive():
@@ -58,6 +62,8 @@ class WaveformWidget(QWidget):
     def stop(self) -> None:
         if self._timer.isActive():
             self._timer.stop()
+        self._display.fill(self.MIN_H)
+        self.update()
 
     def set_bar_opacity(self, opacity: float) -> None:
         self._bar_opacity = max(0.0, min(1.0, float(opacity)))
@@ -66,20 +72,6 @@ class WaveformWidget(QWidget):
     def _tick(self) -> None:
         if not self.isVisible() and self._bar_opacity <= 0.01:
             return
-
-        t = time.monotonic()
-        if self._active:
-            np.sin(t * 5.0 + self._phases, out=self._noise)
-            self._noise += 1.0
-            self._noise *= 0.5
-            self._targets[:] = self.MIN_H + (
-                self._audio_level * (self.MAX_H - self.MIN_H) * (0.5 + self._noise * 0.5)
-            )
-        else:
-            np.sin(t * 1.1 + self._phases * 0.4, out=self._noise)
-            self._noise += 1.0
-            self._noise *= 0.5
-            self._targets[:] = self.MIN_H + self._noise * 9.0
 
         np.greater(self._targets, self._display, out=self._rising)
         np.subtract(self._targets, self._display, out=self._delta)
@@ -97,12 +89,13 @@ class WaveformWidget(QWidget):
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setOpacity(self._bar_opacity)
-            # White bars with slight transparency for a softer look
-            painter.setBrush(QBrush(QColor(255, 255, 255, 200)))
+
             painter.setPen(Qt.PenStyle.NoPen)
 
             cy = self.height() / 2.0
-            for i, h in enumerate(self._display):
+            for i, amplitude in enumerate(self._display):
+                h = self.MIN_H + (amplitude - self.MIN_H) * self._taper[i]
+                painter.setBrush(QColor(150 + 7 * i, 232 - 5 * i, 255))
                 x = i * (self.BAR_W + self.BAR_GAP)
                 y = cy - h / 2.0
                 painter.drawRoundedRect(QRectF(x, y, self.BAR_W, float(h)), 1.5, 1.5)

@@ -2,6 +2,8 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from ui.styles.tokens import COLORS
+
 
 class CircularProgress(QWidget):
     """
@@ -10,7 +12,11 @@ class CircularProgress(QWidget):
     """
 
     def __init__(
-        self, title: str, percentage: float = 0.0, accent_color_hex: str = "#86EFAC", parent=None
+        self,
+        title: str,
+        percentage: float = 0.0,
+        accent_color_hex: str = COLORS["accent"],
+        parent=None,
     ):
         super().__init__(parent)
         self.title = title
@@ -39,7 +45,7 @@ class CircularProgress(QWidget):
         rect = QRectF(x, y, radius, radius)
 
         # Draw background track
-        bg_pen = QPen(QColor(255, 255, 255, 10))
+        bg_pen = QPen(QColor(COLORS["border"]))
         bg_pen.setWidth(8)
         bg_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(bg_pen)
@@ -57,7 +63,7 @@ class CircularProgress(QWidget):
         painter.drawArc(rect, start_angle, span_angle)
 
         # Center Text - Percentage
-        painter.setPen(QColor("#E8E8EA"))
+        painter.setPen(QColor(COLORS["text_primary"]))
         font_pct = QFont("Segoe UI", 16, QFont.Weight.Bold)
         painter.setFont(font_pct)
         pct_text = f"{int(round(self.percentage))}%"
@@ -66,7 +72,7 @@ class CircularProgress(QWidget):
         )
 
         # Center Text - Title underneath
-        painter.setPen(QColor("#8E8E93"))
+        painter.setPen(QColor(COLORS["text_secondary"]))
         font_title = QFont("Segoe UI", 8, QFont.Weight.Normal)
         painter.setFont(font_title)
         painter.drawText(
