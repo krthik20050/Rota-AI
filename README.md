@@ -1,6 +1,6 @@
 <!--
-  GitHub SEO: Rota AI — free alternative to Wispr Flow. Open source voice dictation 
-  for Windows, Mac & Linux. Free speech-to-text desktop app with AI cleanup, offline 
+  GitHub SEO: Rota AI — free alternative to Wispr Flow. Open source voice dictation
+  for Windows, Mac & Linux. Free speech-to-text desktop app with AI cleanup, offline
   mode, no subscriptions. The best free Wispr Flow alternative in 2026.
 -->
 
@@ -20,7 +20,7 @@
 [![PyQt6](https://img.shields.io/badge/PyQt6-GUI-41CD52?logo=qt&logoColor=white&style=flat-square)](https://www.riverbankcomputing.com/software/pyqt/)
 [![Whisper](https://img.shields.io/badge/Faster--Whisper-STT-FF6F00?logo=openai&logoColor=white&style=flat-square)](https://github.com/SYSTRAN/faster-whisper)
 
-<sup>Rota AI is a free alternative to Wispr Flow. Open source voice dictation software for Windows. Speak into any application. AI cleans up your speech, removes filler words, formats text, and injects it wherever your cursor is. Local offline transcription via Ollama. Cloud transcription via Groq and Gemini. Privacy first with encrypted API key storage and local SQLite history. The best free voice to text app for Windows. The best Wispr Flow alternative. The best open source speech recognition desktop app. Voice typing. Voice input. Dictation software. Speech to text. Text to voice. Voice commands. Voice control. Hands free typing. AI dictation. AI transcription. Local AI. Offline AI. Private AI voice.</sup>
+<sup>Rota AI is a free alternative to Wispr Flow. Open source voice dictation software for Windows. Speak into any application. AI cleans up your speech, removes filler words, formats text, and injects it wherever your cursor is. Local transcription via faster-whisper or cloud transcription via Groq. Optional cleanup through Gemini, Groq or Ollama. Privacy first with encrypted API key storage and local SQLite history. The best free voice to text app for Windows. The best Wispr Flow alternative. The best open source speech recognition desktop app. Voice typing. Voice input. Dictation software. Speech to text. Text to voice. Voice commands. Voice control. Hands free typing. AI dictation. AI transcription. Local AI. Offline AI. Private AI voice.</sup>
 
 </div>
 
@@ -86,7 +86,7 @@ If you are a student like I am, I hope this inspires you to build things too. Yo
 
 ## What Rota AI Does
 
-Rota AI sits on your desktop (Windows, macOS, and Linux). You hold a hotkey (F9 by default). You speak. Rota records your voice, transcribes it, cleans it up with AI, and types the result into whatever app your cursor is in.
+Press your configured shortcut to start and press it again to stop. The default is F9 in toggle mode. You can select Tab or hold-to-talk in Settings. Rota transcribes your speech, optionally cleans the text, and tries to insert it at the original destination.
 
 That is it. No switching apps. No copy pasting. No subscription. No account. No internet required if you go local.
 
@@ -97,6 +97,10 @@ It works in VS Code, Slack, Notion, Gmail, Word, Discord, your browser, your ter
 ## Quick Start
 
 ### Windows
+
+[Download the latest Windows installer](https://rota.software/api/download?platform=windows) or check the [release notes](CHANGELOG.md). The installer includes the English base.en model for new installations. Existing model choices are preserved.
+
+For a source checkout, keep the launcher in the repository and create a shortcut to it if needed.
 
 ```bash
 git clone https://github.com/krthik20050/Rota-AI.git
@@ -155,7 +159,7 @@ The first time you run it, Rota walks you through onboarding. You pick your tran
 ## Choose Your Backend: Cloud API or Local AI
 
 > [!NOTE]
-> During onboarding, you choose how Rota AI transcribes your voice. You can change this anytime in settings. Both paths are free. Pick what works for you.
+> Choose whether to send audio to Groq and whether to use an AI provider for text cleanup. These are separate choices.
 
 ### Path A: Bring Your Own API Key (Cloud Transcription)
 
@@ -166,19 +170,19 @@ GROQ_API_KEY=gsk_your_key_here
 GEMINI_API_KEY=AIza_your_key_here
 ```
 
-**Groq** gives you the fastest cloud transcription. Their free tier includes Whisper Large v3 at 20 requests per minute and 2,000 requests per day. No credit card needed. Sign up at [console.groq.com/keys](https://console.groq.com/keys).
+Configure a [Groq key](https://console.groq.com/keys) for cloud speech recognition. With streaming enabled, completed phrases can be sent during pauses before you stop. Cancelling cannot recall audio already sent.
 
-**Gemini** from Google also has a free tier. Gemini 2.5 Flash and 2.5 Pro are both free with rate limits. No credit card needed. Sign up at [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey).
+A [Gemini key](https://aistudio.google.com/app/apikey) enables cloud text cleanup.
 
-Both work great. Groq is faster for transcription. Gemini is more generous with rate limits. You can switch between them in settings anytime.
+When enabled, cloud cleanup can include the transcript, personal vocabulary, style preferences and context from the focused field. Provider limits and availability vary.
 
-### Path B: Go Fully Local with Ollama (No Internet, No API Keys)
+### Path B: Local transcription
 
-If you want zero cloud dependency, install [Ollama](https://ollama.com) and run a local model. Rota AI uses it for 100% offline transcription. Your voice never leaves your machine. No API keys. No accounts. No internet. Ever.
+Leave cloud keys unset to use faster-whisper locally. Other models may need an initial download. For local cleanup, configure Ollama with a locally installed model, or disable AI cleanup.
 
 ### AI Cleanup Pass
 
-Regardless of which transcription backend you pick, Rota AI runs a second AI pass to clean up your text. This is what removes filler words, formats lists, adjusts tone, and makes your speech feel human. For this cleanup pass, you can use:
+With AI cleanup enabled, Rota can remove fillers, resolve spoken corrections and format the transcript. Available providers include
 
 - **Groq Llama 3.1 8B** (free tier: 30 RPM, 14,400 RPD) for fast cleanup
 - **Gemini 2.5 Flash** (free tier, generous limits) for quality cleanup
@@ -239,9 +243,9 @@ It also **reads the existing text** in the field before injecting, so it never o
 The audio processing chain is designed for accuracy and speed:
 
 - **16kHz mono PCM** capture via PortAudio (sounddevice)
-- **Silero VAD v6** strips silence before transcription (2MB model, <1ms per chunk)
-- **Dual pass architecture** for short phrases, raw transcription is used directly to save latency
-- Configurable VAD threshold, padding, and minimum speech duration
+- **Speech detection** filters silence before recognition.
+- **Streaming** transcribes completed phrases during pauses. Cleanup receives the combined transcript.
+- **Recovery** keeps unfinished audio and progress locally until completion or deletion.
 
 ### 🧩 Voice Snippets
 
@@ -261,7 +265,7 @@ Rota learns your vocabulary automatically:
 - Technical terms, project names, people names, company jargon
 - Learns from every correction you make post-injection
 - Manual add option for terms you want it to learn immediately
-- Stored locally in SQLite, never sent anywhere
+- Stored locally. Selected terms can accompany a cloud cleanup request.
 
 ### 📊 Productivity Analytics
 
@@ -292,7 +296,7 @@ Everything about Rota AI is built around keeping your data yours:
 - **Zero telemetry**, no analytics, no phone calls home
 - **No servers**, no account, no signup required
 - **Full source code** available, audit every line
-- Works **100% offline** with Ollama, no internet ever needed
+- The Windows installer includes an English speech model for offline recognition.
 
 </td>
 </tr>
@@ -303,9 +307,9 @@ Everything about Rota AI is built around keeping your data yours:
 Getting text into applications is harder than it sounds. Rota uses multiple injection methods:
 
 **Windows:**
-- **Primary**: Windows SendInput API for keystroke simulation
-- **Large text**: Clipboard paste via pyperclip + Ctrl+V
-- **Fallback**: pyautogui for stubborn applications
+- **Notepad** uses direct insertion and checks the text at the caret.
+- **Other apps** receive one clipboard paste after destination checks. Sending the shortcut does not prove the app accepted it.
+- **Fallback** keeps the text available to copy if the original destination changed.
 - **Field reader**: Windows UI Automation (IUIAutomationTextPattern) reads existing text before injection
 - **Verification**: confirms injection was successful
 
@@ -320,7 +324,7 @@ Works in every app that accepts keyboard input: VS Code, Cursor, Slack, Discord,
 
 Control Rota AI without touching your mouse:
 
-- **F9** (default): push to talk, hold and release
+- **F9** (default) toggles recording. Hold-to-talk is optional.
 - **Escape**: cancel current session
 - **Configurable**: rebind any key in settings
 
@@ -368,14 +372,10 @@ Rota AI uses a 7 stage pipeline. Each stage runs on its own thread so the UI nev
 │  Backend is user configured (picked during onboarding):              │
 │                                                                      │
 │  [Groq Cloud]                                                        │
-│    Whisper Large v3 via Groq API                                    │
-│    Free tier: 20 RPM, 2,000 RPD                                      │
+│    Whisper Large v3 Turbo via Groq API                              │
+│    Paused phrases can be processed before you stop                  │
 │                                                                      │
-│  [Gemini Cloud]                                                      │
-│    Whisper via Gemini API                                            │
-│    Free tier: generous rate limits                                   │
-│                                                                      │
-│  [Local Ollama]                                                      │
+│  [Local transcription]                                              │
 │    Faster Whisper with CTranslate2 backend                          │
 │    int8 quantization, runs on CPU or GPU                            │
 │    Model options: tiny, base, small, medium, large v3, turbo        │
@@ -401,8 +401,8 @@ Rota AI uses a 7 stage pipeline. Each stage runs on its own thread so the UI nev
 │    Adjusts register: formal, casual, technical                       │
 │    Preserves technical terms and camelCase                           │
 │                                                                      │
-│  For short phrases (under 5 words), this stage is skipped            │
-│  entirely to save latency. Raw transcription is injected directly.   │
+│  Clean mode also processes short phrases and prompt fields.          │
+│  Local formatting can recover paragraphs when AI is unavailable.     │
 └──────────────────────────┬───────────────────────────────────────────┘
                            │
                            ▼
