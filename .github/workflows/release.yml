@@ -1,6 +1,10 @@
 name: Release
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'macos/**'
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
@@ -12,6 +16,7 @@ concurrency:
 jobs:
   # â”€â”€ Windows Build â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   build-windows:
+    if: github.event_name == 'push'
     runs-on: windows-2025
     permissions:
       contents: write
@@ -177,6 +182,7 @@ jobs:
 
   # â”€â”€ Linux Build (AppImage) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   build-linux:
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -246,9 +252,9 @@ jobs:
 
   # â”€â”€ macOS Build (.app zip) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   build-macos:
-    runs-on: macos-14
+    runs-on: macos-15
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -256,7 +262,11 @@ jobs:
       - name: Set VERSION
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            VERSION=$(python3 -c 'import runpy; print(runpy.run_path("desktop/app/version.py")["__version__"])')
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Building version: $VERSION"
 
@@ -284,7 +294,12 @@ jobs:
           pip install -r macos/requirements-macos.txt
           pip install pyinstaller
 
+      - name: Test macOS packaging without release credentials
+        if: github.event_name == 'pull_request'
+        run: bash macos/build-macos.sh
+
       - name: Build macOS app zip
+        if: github.event_name == 'push'
         env:
           MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -322,7 +337,7 @@ jobs:
   # Failed secondary builds do not block the verified Windows installer.
   release:
     needs: [build-windows, build-linux, build-macos]
-    if: always() && needs.build-windows.result == 'success'
+    if: always() && github.event_name == 'push' && needs.build-windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
