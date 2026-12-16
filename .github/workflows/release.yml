@@ -13,13 +13,13 @@ concurrency:
   group: release-${{ github.ref_name }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   # â”€â”€ Windows Build â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   build-windows:
-    if: github.event_name == 'push'
     runs-on: windows-2025
-    permissions:
-      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,7 +27,15 @@ jobs:
       - name: Set VERSION
         shell: pwsh
         run: |
-          $VERSION = $env:GITHUB_REF_NAME -replace '^v',''
+          if ($env:GITHUB_EVENT_NAME -eq "pull_request") {
+            $versionFile = Get-Content "desktop/app/version.py" -Raw
+            if ($versionFile -notmatch '(?m)^__version__ = "([^"]+)"') {
+              throw "Unable to read desktop version"
+            }
+            $VERSION = $Matches[1]
+          } else {
+            $VERSION = $env:GITHUB_REF_NAME -replace '^v',''
+          }
           echo "VERSION=$VERSION" >> $env:GITHUB_ENV
           Write-Host "Building version: $VERSION"
 
@@ -178,14 +186,12 @@ jobs:
         with:
           name: windows-installer
           path: installer-output/RotaAI-Setup.exe
+          if-no-files-found: error
           retention-days: 30
 
   # â”€â”€ Linux Build (AppImage) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   build-linux:
-    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -193,7 +199,11 @@ jobs:
       - name: Set VERSION
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            VERSION=$(python3 -c 'import runpy; print(runpy.run_path("desktop/app/version.py")["__version__"])')
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Building version: $VERSION"
 
@@ -248,6 +258,7 @@ jobs:
         with:
           name: linux-appimage
           path: dist/RotaAI.AppImage
+          if-no-files-found: error
           retention-days: 30
 
   # â”€â”€ macOS Build (.app zip) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -330,49 +341,48 @@ jobs:
         with:
           name: macos-app
           path: dist/RotaAI-macOS.zip
+          if-no-files-found: error
           retention-days: 30
 
   # â”€â”€ Create Release â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  # Wait for every platform so successful secondary builds are included.
-  # Failed secondary builds do not block the verified Windows installer.
-  release:
+  # PRs build and check all three packages. Only a version tag stages a draft.
+  verify-release-assets:
     needs: [build-windows, build-linux, build-macos]
-    if: always() && github.event_name == 'push' && needs.build-windows.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all three platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Reject missing or empty release files
+        shell: bash
+        run: |
+          test -s release-assets/windows-installer/RotaAI-Setup.exe
+          test -s release-assets/linux-appimage/RotaAI.AppImage
+          test -s release-assets/macos-app/RotaAI-macOS.zip
+
+  draft-release:
+    needs: verify-release-assets
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download Windows artifact
+      - name: Download the verified platform artifacts
         uses: actions/download-artifact@v4
         with:
-          name: windows-installer
+          path: release-assets
 
-      # Optional platform artifacts: if those builds failed, release anyway
-      # with whatever exists (Windows installer minimum).
-      - name: Download Linux artifact
-        if: needs.build-linux.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: linux-appimage
-        continue-on-error: true
-
-      - name: Download macOS artifact
-        if: needs.build-macos.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: macos-app
-        continue-on-error: true
-
-      - name: Create GitHub Release
+      - name: Stage draft GitHub release
         uses: softprops/action-gh-release@v2
         with:
           name: "Rota AI ${{ github.ref_name }}"
           tag_name: ${{ github.ref_name }}
+          draft: true
           generate_release_notes: true
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
           files: |
-            RotaAI-Setup.exe
-            RotaAI.AppImage
-            RotaAI-macOS.zip
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            release-assets/windows-installer/RotaAI-Setup.exe
+            release-assets/linux-appimage/RotaAI.AppImage
+            release-assets/macos-app/RotaAI-macOS.zip
