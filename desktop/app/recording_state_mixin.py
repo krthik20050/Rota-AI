@@ -80,6 +80,9 @@ class RecordingStateMixin:
         if (
             handler is not None
             and new_state in (RecordingState.IDLE, RecordingState.SUCCESS, RecordingState.ERROR)
+            and not (
+                new_state == RecordingState.IDLE and reason in ("next dictation", "error_recovery")
+            )
             and hasattr(handler, "reset_recording")
         ):
             handler.reset_recording()
@@ -151,7 +154,9 @@ class RecordingStateMixin:
             self._cleanup_processor_thread(session_id)
 
     def _return_to_idle_if_state(self, expected_state, reason, session_id=None):
-        if self.state == expected_state:
+        if self.state == expected_state and (
+            not session_id or session_id == getattr(self, "_last_session_id", session_id)
+        ):
             self._set_state(RecordingState.IDLE, reason, session_id)
 
     def _friendly_start_error_message(self, exc):

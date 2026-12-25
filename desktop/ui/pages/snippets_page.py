@@ -89,20 +89,19 @@ QFrame#SnpEditorCard {{
 }}
 QLabel#PageTitle {{
     color: {TEXT_PRIMARY};
-    font-size: 26px;
-    font-weight: 700;
+    font-size: 28px;
+    font-weight: 600;
     background: transparent;
 }}
 QLabel#Subtitle {{
     color: {TEXT_MUTED};
-    font-size: 12px;
+    font-size: 14px;
     background: transparent;
 }}
 QLabel#SectionTitle {{
     color: {TEXT_SECONDARY};
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.8px;
+    font-size: 14px;
+    font-weight: 600;
     background: transparent;
 }}
 QLabel#CardTrigger {{
@@ -113,7 +112,7 @@ QLabel#CardTrigger {{
 }}
 QLabel#CardPreview {{
     color: {TEXT_MUTED};
-    font-size: 12px;
+    font-size: 14px;
     background: transparent;
 }}
 QLabel#CardDisabled {{ color: {TEXT_MUTED}; }}
@@ -123,7 +122,7 @@ QPushButton#Chip {{
     border: 1px solid {BORDER};
     border-radius: 12px;
     padding: 4px 12px;
-    font-size: 12px;
+    font-size: 14px;
 }}
 QPushButton#Chip:hover {{ background: {COLORS["surface_secondary"]}; }}
 QPushButton#ChipOn {{
@@ -132,7 +131,7 @@ QPushButton#ChipOn {{
     border: 1px solid {ACCENT_LINE};
     border-radius: 12px;
     padding: 4px 12px;
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 600;
 }}
 QPushButton#ChipOn:hover {{ background: {COLORS["surface_active"]}; }}
@@ -142,7 +141,7 @@ QLineEdit#SnpSearch {{
     border-radius: 8px;
     color: {TEXT_PRIMARY};
     padding: 6px 10px;
-    font-size: 12px;
+    font-size: 14px;
 }}
 QLineEdit#SnpSearch:focus {{ border: 1px solid {COLORS["surface_active"]}; }}
 QLineEdit#SnpField {{
@@ -160,7 +159,7 @@ QTextEdit#SnpExpansion {{
     border-radius: 8px;
     color: {TEXT_PRIMARY};
     padding: 8px 10px;
-    font-size: 12px;
+    font-size: 14px;
     selection-background-color: {COLORS["surface_active"]};
 }}
 QTextEdit#SnpExpansion:focus {{ border: 1px solid {COLORS["surface_active"]}; }}
@@ -169,16 +168,16 @@ QLabel#PreviewBox {{
     border: 1px solid {BORDER};
     border-radius: 8px;
     color: {TEXT_SECONDARY};
-    font-size: 12px;
+    font-size: 14px;
 }}
 QPushButton#Primary {{
     background: {ACCENT};
     color: {COLORS["surface"]};
     border: none;
-    border-radius: 8px;
-    padding: 8px 18px;
-    font-size: 12px;
-    font-weight: 700;
+    border-radius: 11px;
+    padding: 6px 16px;
+    font-size: 14px;
+    font-weight: 600;
 }}
 QPushButton#Primary:hover {{ background: {COLORS["accent_hover"]}; }}
 QPushButton#Primary:disabled {{
@@ -189,28 +188,28 @@ QPushButton#Ghost {{
     background: {COLORS["surface_secondary"]};
     color: {TEXT_SECONDARY};
     border: 1px solid {BORDER};
-    border-radius: 8px;
-    padding: 8px 14px;
-    font-size: 12px;
+    border-radius: 11px;
+    padding: 6px 12px;
+    font-size: 14px;
 }}
 QPushButton#Ghost:hover {{ background: {COLORS["surface_secondary"]}; color: {TEXT_PRIMARY}; }}
 QPushButton#DangerGhost {{
     background: transparent;
     color: {DANGER};
     border: 1px solid {COLORS["error"]};
-    border-radius: 8px;
-    padding: 8px 14px;
-    font-size: 12px;
+    border-radius: 11px;
+    padding: 6px 12px;
+    font-size: 14px;
     font-weight: 600;
 }}
-QPushButton#DangerGhost:hover {{ background: {COLORS["error"]}; }}
+QPushButton#DangerGhost:hover {{ background: #AC2439; color: #FFFFFF; }}
 QPushButton#VarBtn {{
     background: {COLORS["surface_secondary"]};
     color: {TEXT_SECONDARY};
     border: 1px solid {BORDER};
     border-radius: 6px;
     padding: 3px 8px;
-    font-size: 12px;
+    font-size: 14px;
     font-family: Consolas, monospace;
 }}
 QPushButton#VarBtn:hover {{
@@ -222,7 +221,7 @@ QPushButton#Toggle {{
     border: none;
     border-radius: 9px;
     color: {COLORS["surface"]};
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 800;
     background: {COLORS["surface_secondary"]};
     color: {TEXT_MUTED};
@@ -233,12 +232,12 @@ QLabel#Badge {{
     color: {TEXT_MUTED};
     border-radius: 6px;
     padding: 1px 6px;
-    font-size: 12px;
-    font-weight: 700;
+    font-size: 14px;
+    font-weight: 600;
 }}
 QLabel#EmptyIcon {{ font-size: 34px; background: transparent; }}
 QLabel#EmptyTitle {{ color: {TEXT_SECONDARY}; font-size: 14px; font-weight: 600; background: transparent; }}
-QLabel#EmptySub {{ color: {TEXT_MUTED}; font-size: 12px; background: transparent; }}
+QLabel#EmptySub {{ color: {TEXT_MUTED}; font-size: 14px; background: transparent; }}
 """
 
 
@@ -257,6 +256,14 @@ def _resolve_preview(text: str) -> str:
     out = out.replace("{{clipboard}}", "[clipboard content]")
     out = out.replace("{{cursor}}", "|")
     return out
+
+
+_PAGE_QSS += """
+QFrame#SnpCard,QFrame#SnpCardSelected {background:transparent;border:none;border-bottom:1px solid #655f51;border-radius:0;}
+QFrame#SnpCard:hover,QFrame#SnpCard:focus {background:#302f27;}
+QLabel#CardPreview,QLabel#CardTrigger {font-size:15px;color:#f8eddb;font-weight:400;}
+QPushButton#Primary {background:#f8eacf;color:#191a17;}
+"""
 
 
 class _SnippetCard(QFrame):
@@ -280,8 +287,8 @@ class _SnippetCard(QFrame):
         h.setContentsMargins(12, 9, 10, 9)
         h.setSpacing(10)
 
-        txt = QVBoxLayout()
-        txt.setSpacing(2)
+        txt = QHBoxLayout()
+        txt.setSpacing(14)
         self._trig_lbl = QLabel(trigger or "Untitled snippet")
         self._trig_lbl.setObjectName("CardTrigger")
         self._trig_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -293,8 +300,8 @@ class _SnippetCard(QFrame):
         self._prev_lbl.setObjectName("CardPreview")
         self._prev_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._prev_lbl.setToolTip(expansion)
-        txt.addWidget(self._trig_lbl)
-        txt.addWidget(self._prev_lbl)
+        txt.addWidget(self._trig_lbl, 1)
+        txt.addWidget(self._prev_lbl, 3)
         h.addLayout(txt, 1)
 
         n_vars = len(re.findall(r"\{\{([^}]+)\}\}", expansion))
@@ -311,6 +318,11 @@ class _SnippetCard(QFrame):
         self._pill.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._pill.clicked.connect(lambda: self.toggled.emit(self.trigger))
         h.addWidget(self._pill)
+        edit = QPushButton("✎")
+        edit.setObjectName("Plain")
+        edit.setAccessibleName("Edit " + trigger)
+        edit.clicked.connect(lambda: self.clicked.emit(self.trigger))
+        h.addWidget(edit)
 
     def set_selected(self, selected: bool) -> None:
         self.setObjectName("SnpCardSelected" if selected else "SnpCard")
@@ -358,29 +370,36 @@ class SnippetsPage(QWidget):
     # ── UI construction ───────────────────────────────────────────────────
 
     def _build_ui(self) -> None:
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(20, 18, 20, 18)
+        page = QVBoxLayout(self)
+        from ui.components.landscape import Landscape
+
+        page.setContentsMargins(16, 14, 16, 20)
+        page.setSpacing(12)
+        page.addWidget(Landscape("Snippets", "Say a short phrase to insert longer text"))
+        header = QHBoxLayout()
+        page.addLayout(header)
+        lay = QVBoxLayout()
+        page.addLayout(lay, 1)
         lay.setSpacing(20)
 
         # ── Left: header, search, chips, card list ───────────────────────
-        left = QVBoxLayout()
+        self.library = QWidget()
+        left = QVBoxLayout(self.library)
+        left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(10)
 
-        title = QLabel("Snippets")
-        title.setObjectName("PageTitle")
-        subtitle = QLabel("Say a trigger phrase while dictating and Rota expands it instantly.")
-        subtitle.setObjectName("Subtitle")
-        subtitle.setWordWrap(True)
-        left.addWidget(title)
-        left.addWidget(subtitle)
+        title = QLabel("Personal snippets")
+        title.setObjectName("SectionHeading")
+        header.addWidget(title, 1)
 
         self._search_box = QLineEdit()
         self._search_box.setObjectName("SnpSearch")
         self._search_box.setPlaceholderText("Search triggers and content…")
-        self._search_box.setFixedHeight(34)
+        self._search_box.setFixedHeight(36)
         self._search_box.setClearButtonEnabled(True)
         self._search_box.textChanged.connect(self._on_search)
-        left.addWidget(self._search_box)
+        self._search_box.setParent(self)
+        self._search_box.hide()
 
         self._chip_row = QHBoxLayout()
         self._chip_row.setSpacing(6)
@@ -396,59 +415,90 @@ class SnippetsPage(QWidget):
         self._list_layout.setContentsMargins(0, 2, 4, 2)
         self._list_layout.setSpacing(6)
         self._list_scroll.setWidget(self._list_container)
+        labels = QHBoxLayout()
+        labels.setContentsMargins(12, 0, 100, 0)
+        labels.addWidget(QLabel("When I say"), 1)
+        labels.addWidget(QLabel("Insert this text"), 3)
+        left.addLayout(labels)
         left.addWidget(self._list_scroll, 1)
 
         btn_row = QHBoxLayout()
-        btn_row.setSpacing(6)
-        add_btn = QPushButton("+ New")
+        btn_row.setSpacing(8)
+        add_btn = QPushButton("New snippet")
         add_btn.setObjectName("Primary")
-        add_btn.setFixedHeight(34)
+        add_btn.setFixedHeight(36)
         add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         add_btn.clicked.connect(self._on_new)
-        btn_row.addWidget(add_btn, 2)
+
         for label, slot in (
             ("Import", self._on_import),
             ("Export", self._on_export),
         ):
             b = QPushButton(label)
             b.setObjectName("Ghost")
-            b.setFixedHeight(34)
+            b.setFixedHeight(36)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(slot)
-            btn_row.addWidget(b, 1)
-        left.addLayout(btn_row)
+            btn_row.addWidget(b)
+        btn_row.addWidget(add_btn)
+        header.addLayout(btn_row)
 
-        lay.addLayout(left, 5)
+        lay.addWidget(self.library)
 
         # ── Right: editor / empty state ──────────────────────────────────
         self._editor_stack = QVBoxLayout()
         self._editor_stack.setSpacing(0)
-        lay.addLayout(self._editor_stack, 7)
+        lay.addLayout(self._editor_stack)
 
         self._editor = self._build_editor()
-        self._empty = self._build_empty_state()
+        self._empty = QScrollArea()
+        self._empty.setWidgetResizable(True)
+        self._empty.setWidget(self._build_empty_state())
         self._editor_stack.addWidget(self._empty)
-        self._editor_stack.addWidget(self._editor)
+        self.editor_scroll = QScrollArea()
+        self.editor_scroll.setWidgetResizable(True)
+        self.editor_scroll.setWidget(self._editor)
+        self._editor_stack.addWidget(self.editor_scroll)
+        self.close_editor = QPushButton("Back to snippets")
+        self.close_editor.clicked.connect(self._close_editor)
+        header.insertWidget(0, self.close_editor)
+
+    def _close_editor(self):
+        if not self._dirty or self._confirm_discard():
+            self._selected = None
+            self._load_editor(None)
+            self._reload_list()
 
     def _build_empty_state(self) -> QWidget:
+        from ui.components.hub import label, section
+
         w = QWidget()
-        v = QVBoxLayout(w)
-        v.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon = QLabel("Snippets")
-        icon.setObjectName("EmptyIcon")
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        t = QLabel("No snippet selected")
-        t.setObjectName("EmptyTitle")
-        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        s = QLabel(
-            "Pick a snippet from the list, or create one and say its trigger\n"
-            "while dictating — Rota expands it on the spot."
-        )
-        s.setObjectName("EmptySub")
-        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v.addWidget(icon)
-        v.addWidget(t)
-        v.addWidget(s)
+        layout = QVBoxLayout(w)
+        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setSpacing(20)
+        layout.addWidget(label("Spoken shortcuts", "Editorial"))
+        layout.addWidget(label("Choose New snippet to create a shortcut like the examples below"))
+        examples, body = section()
+        body.setSpacing(24)
+        for i, (trigger, expansion) in enumerate(
+            (
+                ("When you say", "Rota inserts"),
+                ("My sign off", "Thanks for your time,"),
+                ("Meeting request", "Could we find a time to talk this week?"),
+                ("Quick reply", "I’ll check and get back to you this afternoon."),
+            )
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(20)
+            row.addWidget(label(trigger, "SectionHeading" if i else "Subtitle"), 2)
+            row.addWidget(label(expansion, "BannerBody" if i else "Subtitle"), 3)
+            body.addLayout(row)
+            if i < 3:
+                line = QFrame()
+                line.setObjectName("Rule")
+                body.addWidget(line)
+        layout.addWidget(examples)
+        layout.addStretch()
         return w
 
     def _build_editor(self) -> QWidget:
@@ -493,7 +543,10 @@ class SnippetsPage(QWidget):
         self._category_input = QLineEdit()
         self._category_input.setObjectName("SnpField")
         self._category_input.setAccessibleName("Snippet category")
-        self._category_input.setPlaceholderText("e.g. Email (optional)")
+        self._category_input.setPlaceholderText("Use Corrections for exact word replacements")
+        self._category_input.setToolTip(
+            "In Corrections, a whole word or phrase is replaced once, without fuzzy matching."
+        )
         self._category_input.textChanged.connect(self._on_dirty)
         v.addWidget(self._category_input)
 
@@ -557,7 +610,7 @@ class SnippetsPage(QWidget):
         foot.addWidget(self._cancel_btn)
         self._save_btn = QPushButton("Save  ·  Ctrl+S")
         self._save_btn.setObjectName("Primary")
-        self._save_btn.setFixedHeight(34)
+        self._save_btn.setFixedHeight(36)
         self._save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._save_btn.setEnabled(False)
         self._save_btn.clicked.connect(self._on_save)
@@ -606,6 +659,7 @@ class SnippetsPage(QWidget):
             item = self._chip_row.takeAt(0)
             wdg = item.widget()
             if wdg:
+                wdg.hide()
                 wdg.deleteLater()
         # Buckets from the manager itself, so an empty "Uncategorized" group
         # never renders a dead chip.
@@ -613,6 +667,8 @@ class SnippetsPage(QWidget):
         if self.snippets_manager:
             grouped = self.snippets_manager.all_categorized()
             cats += sorted(c for c in grouped if grouped[c])
+        if len(cats) <= 2 and self._category == "__all__":
+            return
         for cat in cats:
             label = "All" if cat == "__all__" else cat
             chip = QPushButton(label)
@@ -626,13 +682,12 @@ class SnippetsPage(QWidget):
     def _reload_list(self) -> None:
         """Full rebuild — only called when the visible row set changes."""
         self._reload_chips()
-        for card in self._cards.values():
-            card.deleteLater()
         self._cards.clear()
         while self._list_layout.count():
             item = self._list_layout.takeAt(0)
             wdg = item.widget()
             if wdg:
+                wdg.hide()
                 wdg.deleteLater()
 
         entries = self._visible_entries()
@@ -640,7 +695,7 @@ class SnippetsPage(QWidget):
             empty = QLabel(
                 "No snippets match."
                 if (self._search or self._category != "__all__")
-                else "No snippets yet.\nClick + New and say the trigger while dictating."
+                else "Your saved phrases will appear here."
             )
             empty.setObjectName("EmptySub")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -696,11 +751,14 @@ class SnippetsPage(QWidget):
         self._cancel_btn.setVisible(False)
         entry = self._all_entries().get(trig) if trig else None
         self._creating_new = entry is None and trig is not None
+        self.library.setVisible(bool(self._all_entries()) and trig is None)
+        self.editor_scroll.setVisible(trig is not None)
+        self.close_editor.setVisible(trig is not None)
 
         if entry is None:
             if trig is None:
                 self._editor.setVisible(False)
-                self._empty.setVisible(True)
+                self._empty.setVisible(not self._all_entries())
                 return
             # New snippet
             self._editor_title.setText("New snippet")
@@ -729,7 +787,7 @@ class SnippetsPage(QWidget):
             color = DANGER
         elif n > MAX_EXPANSION * 0.8:
             color = WARNING
-        self._counter.setStyleSheet(f"color: {color}; font-size: 12px; background: transparent;")
+        self._counter.setStyleSheet(f"color: {color}; font-size: 14px; background: transparent;")
         preview_src = text.strip()
         self._preview.setText(
             _resolve_preview(preview_src)
@@ -782,7 +840,7 @@ class SnippetsPage(QWidget):
         self._cancel_btn.setVisible(False)
         self._delete_btn.setVisible(True)
         self._editor_title.setText("Edit snippet")
-        self._reload_list()
+        self._close_editor()
 
     def _on_cancel(self) -> None:
         if not self._dirty:
@@ -840,6 +898,9 @@ class SnippetsPage(QWidget):
         if self._dirty and not self._confirm_discard():
             return
         self._search = text.strip()
+        if self._search and self._selected:
+            self._selected = None
+            self._load_editor(None)
         self._reload_list()
 
     # ── Import / export ───────────────────────────────────────────────────
@@ -859,7 +920,7 @@ class SnippetsPage(QWidget):
             logger.error("snippets_export_failed", error=str(exc))
 
     def _on_import(self) -> None:
-        if not self.snippets_manager:
+        if not self.snippets_manager or (self._dirty and not self._confirm_discard()):
             return
         path, _ = QFileDialog.getOpenFileName(self, "Import snippets", "", "JSON (*.json)")
         if not path:
@@ -869,12 +930,16 @@ class SnippetsPage(QWidget):
                 self.snippets_manager.import_json(f.read())
         except Exception as exc:
             logger.error("snippets_import_failed", error=str(exc))
+        self._selected = None
         self._reload_list()
+        self._load_editor(None)
 
     # ── Public API (main_window calls refresh()) ──────────────────────────
 
     def refresh(self) -> None:
         """External refresh: rebuild list, keep selection when possible."""
+        if self._dirty:
+            return
         if self._selected not in self._all_entries():
             self._selected = None
             self._creating_new = False

@@ -107,3 +107,73 @@ def test_legacy_dictionary_does_not_invent_zero_stop_latency():
     assert tracker.latest().stop_to_paste_attempt_ms == 0.0
     tracker.record_from_dict({"stop_to_paste_attempt_ms": "unavailable"})
     assert tracker.latest().stop_to_paste_attempt_ms is None
+
+
+def test_recording_starts_after_security_check_before_media_and_context(monkeypatch):
+    from app.hotkey_mixin import HotkeyMixin
+
+    app = Mock()
+    app.state = RecordingState.IDLE
+    app._exit_pending = False
+    app._processor_thread = None
+    app._dictation_target = None
+    app._sessions = {}
+    events = []
+
+    def target():
+        events.append("target")
+        return {"is_text_field": True, "uia_id": (1, 2)}
+
+    monkeypatch.setattr("app.hotkey_mixin.get_focused_field_info", target)
+    monkeypatch.setattr("app.hotkey_mixin.get_active_app", lambda: events.append("context"))
+    app.audio_controller.pause_or_mute.side_effect = lambda: events.append("media")
+    app.recorder.start.side_effect = lambda session: events.append("mic")
+    HotkeyMixin.on_start_recording(app)
+    assert events[:2] == ["target", "mic"]
+    assert "media" in events and "context" in events
+    app.recorder.start.reset_mock()
+    monkeypatch.setattr("app.hotkey_mixin.get_focused_field_info", lambda: {"is_secure": True})
+    HotkeyMixin.on_start_recording(app)
+    app.recorder.start.assert_not_called()
+
+
+def test_early_cleanup_short_phrase_only_reuses_identical_transcript():
+    from concurrent.futures import Future
+
+    from ai.live_cleanup import LiveCleanup
+
+    preview = LiveCleanup(Mock(), "auto", Mock(category="prompt"))
+    preview.close()
+    preview.pool = Mock()
+    done = Future()
+    done.set_result("Book the studio for Friday.")
+    preview.pool.submit.return_value = done
+    preview.offer("book the studio for Friday.")
+    assert preview.split("book the studio for Friday.") == ("Book the studio for Friday.", "")
+    extended = "book the studio for Friday. Actually, Saturday."
+    assert preview.split(extended) == ("", extended)
+    preview.close()
+
+
+def test_browser_speech_hint_is_scoped_and_does_not_replace_user_terms():
+    import numpy as np
+
+    from audio.transcriber import AudioTranscriber
+
+    t = AudioTranscriber()
+    t._initial_prompt = ""
+    client = Mock()
+    t._groq_client = client
+    request = client.audio.transcriptions.create
+    request.return_value = "Leave the Xbox on the table."
+    wave = np.ones(8000, dtype=np.float32)
+    ctx = Mock(process_name="brave.exe")
+    assert t._transcribe_groq(wave, ctx) == "Leave the Xbox on the table."
+    assert "text box" in request.call_args.kwargs["prompt"]
+    request.return_value = request.call_args.kwargs["prompt"]
+    assert not t._transcribe_groq(wave, ctx)
+    t._transcribe_groq(wave, Mock(process_name="notepad.exe"))
+    assert "prompt" not in request.call_args.kwargs
+    t._initial_prompt = "custom terms"
+    t._transcribe_groq(wave, ctx)
+    assert request.call_args.kwargs["prompt"] == "custom terms"

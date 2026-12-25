@@ -154,6 +154,7 @@ class AppConfig:
 
     # ── Transcription ───────────────────────────────────────────────────
     model_size: str = "base.en"
+    speech_language: str = "en"
     transcription_quality: str = "fast"  # "fast" | "balanced" | "accurate"
     live_transcription_enabled: bool = True
     cpu_threads: int = 0  # 0 = auto
@@ -162,6 +163,8 @@ class AppConfig:
 
     # ── AI Processing ───────────────────────────────────────────────────
     ai_enabled: bool = True
+    cloud_spelling_hints: bool = False
+    live_cleanup_enabled: bool = False
     ai_provider: str = "gemini"  # "gemini" | "groq" | "ollama"
     writing_mode: str = "clean"  # "clean" | "raw" | "smart"
     ollama_model: str = "qwen3.5:latest"
@@ -239,9 +242,13 @@ class ConfigManager:
         "groq_api_key": "",
         "gemini_api_key": "",
         "hotkey": "f9",
+        "show_rota_bar": False,
         "hotkey_mode": "toggle",
         "model_size": "base.en",
+        "speech_language": "en",
         "ai_enabled": True,
+        "cloud_spelling_hints": False,
+        "live_cleanup_enabled": False,
         "ai_provider": "gemini",
         "bg_audio_control": "pause",
         "startup_enabled": False,

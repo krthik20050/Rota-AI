@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 
 import structlog
@@ -41,19 +42,12 @@ def _get_app_detector():
 
 # Re-export with lazy loading for backward compatibility
 def get_focused_field_info():
-    return _get_field_detector().get_focused_field_info()
+    detector = _get_field_detector()
+    return getattr(detector, "capture_target", detector.get_focused_field_info)()
 
 
 def warn_no_text_field_banner(exe_name):
     return _get_field_detector().warn_no_text_field_banner(exe_name)
-
-
-def scan_for_text_inputs(hwnd=0):
-    return _get_field_detector().scan_for_text_inputs(hwnd)
-
-
-def focus_text_input(input_info):
-    return _get_field_detector().focus_text_input(input_info)
 
 
 def get_field_text():
@@ -74,6 +68,8 @@ class HotkeyMixin:
 
     @Slot()
     def _handle_hotkey_start(self):
+        if self.state == RecordingState.SUCCESS:
+            self._set_state(RecordingState.IDLE, "next dictation")
         if self.state == RecordingState.ERROR:
             logger.info("Recovering from ERROR state to IDLE")
             self._set_state(RecordingState.IDLE, "error_recovery")
@@ -203,6 +199,7 @@ class HotkeyMixin:
         session = RecordingSession(id=str(uuid.uuid4()))
         try:
             log_event("recording_start", correlation_id=session.id)
+            requested = time.perf_counter()
             internal_target = getattr(self, "_dictation_target", None)
             field_info = (
                 {"is_text_field": True, "exe_name": "Rota", "internal": True}
@@ -217,6 +214,24 @@ class HotkeyMixin:
                 )
                 return
             session.field_info = field_info
+            # Queue the first syllables while context and media controls initialize.
+            target_ready = time.perf_counter()
+            self.recorder.start(session)
+            mic_ready = time.perf_counter()
+            logger.info(
+                "capture_ready",
+                target_ms=round((target_ready - requested) * 1000, 1),
+                microphone_ms=round((mic_ready - target_ready) * 1000, 1),
+            )
+            self._active_session = session
+            self._sessions[session.id] = session
+            self._last_session_id = session.id
+            self._start_time = session.start_time
+            self._set_state(RecordingState.LISTENING, "hotkey start", session.id)
+            self.overlay.set_hands_free(self.config.get("hotkey_mode", "toggle") != "hold")
+            self.overlay.set_state(PillState.RECORDING)
+            self.overlay.show_overlay()
+            self._duration_timer.start(1000)
             fc = field_info.get("focused_class", "") or "unknown"
             logger.debug(
                 "field_detected",
@@ -228,6 +243,8 @@ class HotkeyMixin:
                 session.field_text = (
                     internal_target.toPlainText()
                     if internal_target is not None
+                    else ""
+                    if field_info.get("uia_id") or not field_info.get("is_text_field")
                     else get_field_text()
                 )
                 if session.field_text:
@@ -237,27 +254,15 @@ class HotkeyMixin:
                 session.field_text = ""
             try:
                 session.app_context = get_active_app()
+                if session.app_context is not None:
+                    session.app_context.speech_language = self.config.get("speech_language", "en")
             except Exception:
                 session.app_context = None
-            if not field_info.get("is_text_field"):
-                self.show_toast(
-                    "Select a text field for your next dictation. This one will be saved to copy."
-                )
             try:
                 self.audio_controller.pause_or_mute()
             except Exception as ae:
                 logger.error("Failed to pause background audio during start", error=str(ae))
 
-            self.recorder.start(session)
-            self._active_session = session
-            self._sessions[session.id] = session
-            self._last_session_id = session.id
-            self._start_time = session.start_time
-            self._set_state(RecordingState.LISTENING, "hotkey start", session.id)
-            self.overlay.set_hands_free(self.config.get("hotkey_mode", "toggle") != "hold")
-            self.overlay.set_state(PillState.RECORDING)
-            self.overlay.show_overlay()
-            self._duration_timer.start(1000)
             self._start_streaming_processor(session)
             self._refresh_debug_window()
         except Exception as exc:
@@ -265,6 +270,10 @@ class HotkeyMixin:
                 self.audio_controller.resume_or_unmute()
             except Exception as ae:
                 logger.error("Failed to resume audio in start failure", error=str(ae))
+            if getattr(self, "_active_session", None) is session:
+                self._active_session = None
+                self._sessions.pop(session.id, None)
+                self._duration_timer.stop()
             self._set_error_state("recording start failed", session.id)
             logger.error("recording_start_failed", correlation_id=session.id, exc_info=True)
             try:

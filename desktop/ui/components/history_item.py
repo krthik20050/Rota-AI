@@ -84,6 +84,15 @@ class HistoryItemWidget(QFrame):
         metadata.addStretch()
         if is_prompt:
             metadata.addWidget(label("Action", "PromptBadge"))
+        self.original_toggle = button("Original")
+        self.original_toggle.setObjectName("CompareOriginal")
+        self.original_toggle.setAccessibleName("Show original transcript")
+        self.original_toggle.setCheckable(True)
+        self.original_toggle.setVisible(
+            bool(self.raw_text_value and self.raw_text_value != self.cleaned_text_value)
+        )
+        self.original_toggle.toggled.connect(self._compare)
+        metadata.addWidget(self.original_toggle)
         self.copy_btn = button("Copy", self._emit_copy)
         self.copy_btn.setAccessibleName("Copy dictation")
         metadata.addWidget(self.copy_btn)
@@ -104,9 +113,12 @@ class HistoryItemWidget(QFrame):
         self.copy_btn.setText("Copied")
         QTimer.singleShot(1200, self, lambda: self.copy_btn.setText("Copy"))
 
+    def _compare(self, original):
+        self.cleaned_label.setText(self.raw_text_value if original else self.cleaned_text_value)
+
     def _emit_copy(self):
-        self._copy(self.cleaned_text_value or self.raw_text_value)
-        self.copy_requested.emit(self.cleaned_text_value or self.raw_text_value)
+        self._copy(self.cleaned_label.text())
+        self.copy_requested.emit(self.cleaned_label.text())
 
     def _show_menu(self):
         menu = QMenu(self)
@@ -124,4 +136,8 @@ class HistoryItemWidget(QFrame):
 
     def update_cleaned_text(self, new_text):
         self.cleaned_text_value = new_text or ""
+        self.original_toggle.setChecked(False)
+        self.original_toggle.setVisible(
+            bool(self.raw_text_value and self.raw_text_value != self.cleaned_text_value)
+        )
         self.cleaned_label.setText(self.cleaned_text_value)

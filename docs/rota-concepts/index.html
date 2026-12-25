@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rota · Windows design studies</title>
+<style>
+:root{color-scheme:dark;background:#101213;color:#edf1ee;font:16px/1.5 'Segoe UI',sans-serif}
+body{margin:0 auto;padding:16px 3vw 24px;max-width:1520px}
+header,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px}header{justify-content:space-between;margin-bottom:14px}
+h1{font-size:18px;font-weight:600;margin:0}button{border:1px solid #414745;border-radius:8px;background:transparent;color:inherit;font:inherit;padding:6px 14px;cursor:pointer}
+button[aria-pressed=true]{background:#afefcf;color:#10291f}button:hover{border-color:#afefcf}
+img{display:block;max-width:100%;max-height:calc(100vh - 186px);margin:auto;border-radius:10px}
+p{text-align:center;margin:10px auto;color:#cdd3d1;max-width:84ch}footer{text-align:center;font-size:14px;color:#a9b1ae}
+</style>
+<header><h1>Rota · Windows concepts</h1><nav aria-label="Design studies">
+<button>A · Journal</button><button>B · Modular</button><button>C · Review</button><button>D · Settings</button>
+</nav></header>
+<a id="full"><img id="screen" alt=""></a>
+<p id="caption" aria-live="polite"></p>
+<footer>Concepts with sample text · Use the arrow keys to switch views or select an image to see it full size</footer>
+<script>
+const items=[
+['journal','A single timeline gives recent dictations more room. The landscape and shortcut introduce the app.'],
+['modular','The latest text gets the most space. Voice setup and dictionary controls stay within reach.'],
+['review','Select a dictation, compare the edits, then save a corrected name for next time.'],
+['settings','Stacked controls stay together. Microphone testing and local model details sit in separate panels.']];
+const buttons=[...document.querySelectorAll('button')];let pos=1;
+function show(i){pos=(i+items.length)%items.length;const [file,caption]=items[pos];document.querySelector('#full').href=file+'.jpg';const img=document.querySelector('img');img.src=file+'.jpg';img.alt=buttons[pos].textContent+' — '+caption;document.querySelector('p').textContent=caption;buttons.forEach((b,j)=>b.setAttribute('aria-pressed',j===pos))}
+buttons.forEach((b,i)=>b.onclick=()=>show(i));document.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){show(pos+(e.key==='ArrowRight'?1:-1));buttons[pos].focus()}});show(1)
+</script>
+</html>

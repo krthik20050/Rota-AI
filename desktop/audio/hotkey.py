@@ -137,7 +137,7 @@ class HotkeyHandler:
                 result["hotkey"] = None
                 done.set()
                 return False  # stop listener
-            main_name = cls._key_to_name(key)
+            main_name = cls._get_modifier_name(key) or cls._key_to_name(key)
             if main_name is None:
                 return True  # skip unrecognized keys
             # Ignore press events for modifier-only (wait for main key)
@@ -152,7 +152,11 @@ class HotkeyHandler:
             return False  # stop listener
 
         def capture_release(key):
-            name = cls._key_to_name(key)
+            name = cls._get_modifier_name(key)
+            if key == pynput_keyboard.Key.alt_l and held_mods == {"alt"}:
+                result["hotkey"] = "alt_l"
+                done.set()
+                return False
             if name in ("ctrl", "shift", "alt"):
                 held_mods.discard(name)
 
@@ -203,7 +207,11 @@ class HotkeyHandler:
         self._started_this_press = False
         self._lock = threading.Lock()
         self._listener = None
+        self._mouse_listener = None
         self._tab_consumed = False
+        self._modifier_tap = None
+        self._held_keys = set()
+        self._alt_down = False
         self._press_hook = None
         self._release_hook = None
         self._held_mods: set = set()  # currently held modifier names
@@ -235,8 +243,12 @@ class HotkeyHandler:
             return self._is_recording
 
     def _pynput_key_to_name(self, key) -> str | None:
+        return self._get_modifier_name(key)
+
+    @classmethod
+    def _get_modifier_name(cls, key) -> str | None:
         """Return the canonical name of a pynput key, or None if not a modifier."""
-        mod_map = self._get_pynput_mod_map()
+        mod_map = cls._get_pynput_mod_map()
         for name, key_set in mod_map.items():
             if key in key_set:
                 return name
@@ -387,6 +399,18 @@ class HotkeyHandler:
                 if self.cancel_callback:
                     self.cancel_callback()
                 return
+            # Wait for release to distinguish a solo tap from Ctrl+V or Alt+Tab.
+            if self.hotkey in {"ctrl_l", "ctrl_r", "alt_l"} and self.mode == self.MODE_TOGGLE:
+                if self._matches_pynput_key(key):
+                    if self._modifier_tap is None:
+                        self._modifier_tap = not self._held_keys
+                else:
+                    self._held_keys.add(getattr(key, "vk", None) or key)
+                    if self._modifier_tap is not None:
+                        self._modifier_tap = False
+                self._update_held_mod_press(key)
+                self._fire_extra_hotkeys(key)
+                return
             self._update_held_mod_press(key)
             if not self._hotkey_main and self._hotkey_mods:
                 # Modifier-only hotkey (e.g. "ctrl+shift")
@@ -412,6 +436,15 @@ class HotkeyHandler:
 
     def _on_pynput_release(self, key):
         try:
+            if self.hotkey in {"ctrl_l", "ctrl_r", "alt_l"} and self.mode == self.MODE_TOGGLE:
+                self._held_keys.discard(getattr(key, "vk", None) or key)
+                self._update_held_mod_release(key)
+                if self._matches_pynput_key(key):
+                    clean, self._modifier_tap = self._modifier_tap, None
+                    if clean:
+                        self._handle_press()
+                        self._handle_release()
+                return
             if not self._hotkey_main and self._hotkey_mods:
                 # Modifier-only hotkey
                 mod_name = self._pynput_key_to_name(key)
@@ -458,7 +491,32 @@ class HotkeyHandler:
             if self.error_callback:
                 self.error_callback(exc)
 
+    def _mask_alt_menu(self):
+        import ctypes
+
+        if self._alt_down:
+            user32 = ctypes.windll.user32
+            user32.keybd_event(0xE8, 0, 0, 0)
+            user32.keybd_event(0xE8, 0, 2, 0)
+
     def _filter_windows_tab(self, message, data):
+        # LLKHF_INJECTED includes our own SendInput Ctrl+V. Returning False
+        # skips pynput callbacks but still lets the destination receive the keys.
+        if getattr(data, "flags", 0) & 0x10:
+            return False
+        if self.hotkey == "alt_l" and self.mode == self.MODE_TOGGLE and data.vkCode == 0xA4:
+            # Mask the Windows menu accelerator without swallowing Alt or its chords.
+            # VK_E8 is unassigned. The injected pair is ignored by the filter above.
+            down = message in (0x100, 0x104)
+            first_down = down and not self._alt_down
+            self._alt_down = down
+            if first_down:
+                # An event sent inside this hook reaches Windows before Alt does.
+                # Give Windows time to process the original key-down first.
+                timer = threading.Timer(0.008, self._mask_alt_menu)
+                timer.daemon = True
+                timer.start()
+            return True
         # Pynput filters run before normal key callbacks. Consume only an
         # unmodified Tab assigned to dictation, including repeats and key-up.
         if self.hotkey != "tab" or data.vkCode != 9:
@@ -479,6 +537,19 @@ class HotkeyHandler:
             return False
         self._listener.suppress_event()
 
+    def _filter_middle_click(self, message, data):
+        # Ignore injected mouse input and pass wheel rotation and other buttons through.
+        if message not in (0x207, 0x208) or data.flags & 1:
+            return False
+        listener = self._mouse_listener
+        if listener is None:
+            return False
+        if message == 0x207:  # WM_MBUTTONDOWN
+            self._handle_press()
+        else:  # WM_MBUTTONUP
+            self._handle_release()
+        listener.suppress_event()
+
     def start_listening(self):
         """Starts listening for the global hotkey."""
         self.stop_listening()
@@ -493,6 +564,20 @@ class HotkeyHandler:
                 )
                 self._listener.daemon = True
                 self._listener.start()
+                if self.hotkey == "mouse_middle":
+                    import sys
+
+                    if sys.platform != "win32":
+                        raise RuntimeError("Middle click requires Windows")
+                    from pynput import mouse
+
+                    self._mouse_listener = mouse.Listener(
+                        win32_event_filter=self._filter_middle_click
+                    )
+                    self._mouse_listener.start()
+                    self._mouse_listener.wait()
+                    if not self._mouse_listener.is_alive():
+                        raise RuntimeError("Middle mouse listener unavailable")
                 self.backend = "pynput"
                 logger.info(
                     "global_hotkey_started", extra={"backend": self.backend, "hotkey": self.hotkey}
@@ -501,6 +586,10 @@ class HotkeyHandler:
             except Exception as exc:
                 errors.append(exc)
                 logger.exception("pynput_hotkey_start_failed")
+
+        if self.hotkey == "mouse_middle":
+            self.stop_listening()
+            raise RuntimeError("Middle mouse listener unavailable")
 
         kh = self._get_keyboard_hook()
         if kh is not None:
@@ -522,6 +611,12 @@ class HotkeyHandler:
 
     def stop_listening(self):
         """Stops listening for the global hotkey."""
+        if self._mouse_listener is not None:
+            listener, self._mouse_listener = self._mouse_listener, None
+            try:
+                listener.stop()
+            except Exception:
+                logger.exception("mouse_hotkey_stop_failed")
         if self._listener is not None:
             try:
                 self._listener.stop()
@@ -544,7 +639,10 @@ class HotkeyHandler:
 
         self.backend = None
         self._held_mods.clear()
+        self._held_keys.clear()
+        self._alt_down = False
         self._extra_hotkeys.clear()
+        self._modifier_tap = None
         self._modifier_chord_active = False
         self._modifier_chord_dirty = False
         with self._lock:
@@ -556,6 +654,7 @@ class HotkeyHandler:
     def reset_recording(self):
         """Align the listener with a cancelled or completed application session."""
         with self._lock:
+            self._modifier_tap = None
             self._is_recording = False
             self._is_key_pressed = False
             self._press_time = None

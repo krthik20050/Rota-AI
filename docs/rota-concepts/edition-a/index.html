@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rota • Design A</title>
+<style>
+body{background:#11120f;color:#eee8d8;font:15px system-ui;margin:0;display:grid;place-items:center;min-height:100dvh}main{width:min(100%,calc((100dvh - 82px)*1.5),1536px)}header,footer{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;gap:12px}footer{color:#c6c1b3;font-size:13px}a{color:inherit}section{position:relative}img{width:100%;display:block}button{position:absolute;left:.9%;width:15.6%;height:5.6%;border:0;border-radius:9px;background:transparent;cursor:pointer}button:hover,button:focus-visible{outline:2px solid #ebd8ac;background:#fff1}select{font:inherit;color:inherit;background:#252621;border:1px solid #5a594f;padding:3px 12px;border-radius:6px}
+</style><main><header>Rota · Design A<select aria-label="Screen"></select><a target="_blank">Full size</a></header><section><img alt=""></section><footer>Concept preview · Sample data<span>Click the sidebar or use ← →</span></footer></main>
+<script>
+const pages=['Home','History','Dictionary','Snippets','Insights','Settings','Help'],pic=document.querySelector('img'),sel=document.querySelector('select')
+function go(n){location.hash=pages[(n+7)%7].toLowerCase()}
+function show(){let n=Math.max(0,pages.findIndex(p=>p.toLowerCase()==location.hash.slice(1)));sel.selectedIndex=n;pic.alt=pages[n]+' screen concept';pic.src=pages[n].toLowerCase()+'.jpg';document.querySelector('a').href=pic.src}
+pages.forEach((p,i)=>{sel.add(new Option(p));let b=document.createElement('button');b.style.top=[11.4,18.1,24.5,31,37.8,86,91.9][i]+'%';b.setAttribute('aria-label',p);b.onclick=()=>go(i);document.querySelector('section').append(b)})
+sel.onchange=()=>go(sel.selectedIndex);onhashchange=show;onkeydown=e=>{if(e.target===sel)return;if(e.key==='ArrowRight')go(sel.selectedIndex+1);if(e.key==='ArrowLeft')go(sel.selectedIndex-1)};show()
+</script></html>

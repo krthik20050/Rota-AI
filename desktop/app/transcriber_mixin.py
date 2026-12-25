@@ -75,6 +75,7 @@ class TranscriberMixin:
             model_size,
             cpu_threads=cpu_threads,
             transcription_quality=transcription_quality,
+            speech_language=self.config.get("speech_language", "en"),
             inference_process=self._inference_process,
             ai_processor=getattr(self, "ai_processor", None),
         )
@@ -103,6 +104,7 @@ class TranscriberMixin:
                 self._load_transcriber_async(pending_model_size)
             return
 
+        transcriber.speech_language = self.config.get("speech_language", "en")
         self.transcriber = transcriber
         self._transcriber_error = None
         if actual_model_size != requested_model_size:

@@ -57,61 +57,70 @@ class SettingsPage(QWidget):
     def _init_ui(self):
         # Root layout — fills the page
         main_lay = QVBoxLayout(self)
-        main_lay.setContentsMargins(0, 0, 0, 0)
+        main_lay.setContentsMargins(16, 14, 16, 12)
+        from ui.components.landscape import Landscape
+
+        main_lay.addWidget(Landscape("Settings"))
         main_lay.setSpacing(0)
 
         # Inherit shared controls; page-specific structure uses shared tokens.
         self.setStyleSheet(f"""
+            QPushButton, QTabBar, QLabel#HotkeyPill {{ font-size: 15px; }}
             QLabel#SettingsPageTitle {{ font-size: 24px; font-weight: 600; color: {COLORS["text_primary"]}; }}
             QLabel#SectionTitle {{ font-size: 18px; font-weight: 600; color: {COLORS["text_primary"]}; }}
-            QLabel#SectionDesc, QLabel#FieldDesc, QLabel#FieldHint {{ color: {COLORS["text_secondary"]}; font-size: 12px; }}
-            QLabel#FieldLabel {{ color: {COLORS["text_primary"]}; font-size: 13px; font-weight: 500; }}
-            QFrame#SettingsPageSection {{ background: {COLORS["surface"]}; border: 1px solid {COLORS["border"]}; border-radius: 8px; }}
-            QPushButton#SettingsSaveBtn {{ background: {COLORS["accent"]}; color: {COLORS["surface"]}; padding: 9px 18px; border-radius: 6px; }}
-            QPushButton#SettingsSaveBtn:hover {{ background: {COLORS["accent_hover"]}; }}
-            QTabBar::tab {{ background: transparent; color: {COLORS["text_secondary"]}; padding: 12px 16px; border-bottom: 2px solid transparent; }}
-            QTabBar::tab:selected {{ color: {COLORS["text_primary"]}; border-bottom: 2px solid {COLORS["accent"]}; }}
-            QTabBar::tab:focus {{ background: {COLORS["surface_active"]}; }}
+            QLabel#SectionDesc, QLabel#FieldDesc, QLabel#FieldHint {{ color: {COLORS["text_secondary"]}; font-size: 13px; }}
+            QLabel#FieldLabel {{ color: {COLORS["text_primary"]}; font-size: 16px; font-weight: 600; }}
+            QFrame#SettingsPageSection {{ background: transparent; border:none; border-bottom:1px solid #625e52; }}
+            QPushButton#SettingsSaveBtn {{ background: {COLORS["accent"]}; color: #191a17; border: 1px solid transparent; padding: 6px 16px; border-radius: 8px; }}
+            QPushButton#SettingsSaveBtn:hover {{ background: #D0EFE8; }}
+            QPushButton#SettingsSaveBtn:focus {{ border: 2px solid #519584; }}
+            QPushButton#SettingsSaveBtn:pressed {{ background: #94C8BC; }}
+            QTabBar {{ border: none; background: {COLORS["background"]}; }}
+            QTabBar::tab {{ border: none; background: transparent; color: {COLORS["text_secondary"]}; padding: 8px 12px; border-bottom: 2px solid transparent; }}
+            QTabBar::tab:selected {{ color:#191a17;background:#f8eacf;border-radius:6px; }}
+            QTabBar::tab:!selected:hover, QTabBar::tab:!selected:focus {{ background: {COLORS["surface_hover"]}; }}
+            QComboBox, QFontComboBox, QLineEdit, QSpinBox {{ background: {COLORS["input"]}; padding: 6px 10px; min-height: 20px; }}
+            QComboBox {{ padding-right: 32px; }}
+            QLabel#HotkeyPill {{ background: {COLORS["input"]}; border: 1px solid {COLORS["border_strong"]}; padding: 4px 12px; }}
         """)
 
         # ── Header bar ────────────────────────────────────────────────
         header = QFrame()
         header.setObjectName("SettingsPageHeader")
-        header.setMinimumHeight(76)
+        header.setMinimumHeight(42)
         header_lay = QHBoxLayout(header)
-        header_lay.setContentsMargins(16, 0, 16, 0)
-        header_lay.setSpacing(0)
+        header_lay.setContentsMargins(0, 4, 0, 0)
+        header_lay.setSpacing(8)
 
-        self._back_btn = QPushButton("←  Back")
+        self._back_btn = QPushButton("Back")
         self._back_btn.setObjectName("SettingsBackBtn")
         self._back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._back_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         if self._back_callback:
             self._back_btn.clicked.connect(self._back_callback)
+
+        header_lay.addStretch()
+
         header_lay.addWidget(self._back_btn)
-        header_lay.addStretch()
-
-        title = QLabel("Settings")
-        title.setObjectName("SettingsPageTitle")
-        header_lay.addWidget(title)
-        header_lay.addStretch()
-
-        self._save_btn = QPushButton("Save Settings")
+        self._save_btn = QPushButton("Save changes")
         self._save_btn.setObjectName("SettingsSaveBtn")
         self._save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._save_btn.clicked.connect(self._on_save_clicked)
         header_lay.addWidget(self._save_btn)
 
-        main_lay.addWidget(header)
-
         self._category_tabs = QTabBar()
         self._category_tabs.setAccessibleName("Settings categories")
+        self._category_tabs.setDrawBase(False)
         self._category_tabs.setExpanding(False)
         self._category_tabs.setUsesScrollButtons(True)
         self._category_tabs.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        main_lay.addWidget(self._category_tabs)
+        tabs = QHBoxLayout()
+        tabs.setContentsMargins(0, 6, 0, 0)
+        tabs.addWidget(self._category_tabs)
+        main_lay.addLayout(tabs)
         self._category_stack = QStackedWidget()
         main_lay.addWidget(self._category_stack, 1)
+        main_lay.addWidget(header)
         categories = (
             ("Dictation", (build_recording_section, build_audio_section)),
             ("Writing", (build_formatting_section, build_text_formatting_section)),
@@ -129,10 +138,9 @@ class SettingsPage(QWidget):
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
             content = QWidget()
             content.setObjectName("PageContent")
-            content.setObjectName("PageContent")
             layout = QVBoxLayout(content)
-            layout.setContentsMargins(28, 24, 28, 28)
-            layout.setSpacing(16)
+            layout.setContentsMargins(6, 6, 6, 16)
+            layout.setSpacing(12)
             for builder in builders:
                 builder(self, layout)
             layout.addStretch()
@@ -174,18 +182,19 @@ class SettingsPage(QWidget):
         parent.addLayout(section_lay)
 
     def _add_form_section(self, parent, form):
+        form.setVerticalSpacing(8)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         section = QFrame()
         section.setObjectName("SettingsPageSection")
         section_lay = QVBoxLayout(section)
-        section_lay.setContentsMargins(20, 16, 20, 16)
+        section_lay.setContentsMargins(6, 6, 6, 12)
         section_lay.addLayout(form)
         parent.addWidget(section)
 
     def _field_label(self, title: str, description: str = "") -> QWidget:
         w = QWidget()
-        w.setMaximumWidth(560)
+        w.setMinimumWidth(280)
         w.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -275,6 +284,8 @@ class SettingsPage(QWidget):
             conf.get("groq_api_key", "") or os.environ.get("GROQ_API_KEY", "")
         )
 
+        self.pending_hotkey = conf.get("hotkey", "f9")
+        self.hotkey_status.hide()
         if hasattr(self, "hotkey_display"):
             from ui.pages._settings_sections import _hotkey_display_name
 
@@ -284,10 +295,14 @@ class SettingsPage(QWidget):
         idx = self.hotkey_mode_combo.findData(mode)
         self.hotkey_mode_combo.setCurrentIndex(idx if idx >= 0 else 0)
 
+        idx = self.speech_language_combo.findData(conf.get("speech_language", "en"))
+        self.speech_language_combo.setCurrentIndex(max(idx, 0))
         model = conf.get("model_size", "base.en")
         idx = self.model_size_combo.findData(model)
         self.model_size_combo.setCurrentIndex(idx if idx >= 0 else 2)
 
+        self.spelling_check.setChecked(conf.get("cloud_spelling_hints", False))
+        self.live_cleanup_check.setChecked(conf.get("live_cleanup_enabled", False))
         self.ai_enabled_check.setChecked(conf.get("ai_enabled", True))
         self.startup_check.setChecked(conf.get("startup_enabled", False))
 
@@ -344,7 +359,7 @@ class SettingsPage(QWidget):
         self.history_days_combo.setCurrentIndex(hd_idx if hd_idx >= 0 else 1)
 
         self.reduced_motion_check.setChecked(conf.get("reduced_motion", False))
-        self.show_rota_bar_check.setChecked(conf.get("show_rota_bar", True))
+        self.show_rota_bar_check.setChecked(conf.get("show_rota_bar", False))
         if hasattr(self, "activation_shortcut_label"):
             self.activation_shortcut_label.setText(_hotkey_display_name(conf.get("hotkey", "f9")))
         self._rebuild_per_app_list()
@@ -366,8 +381,12 @@ class SettingsPage(QWidget):
         if groq_key:
             os.environ["GROQ_API_KEY"] = groq_key
 
+        self.config.set("hotkey", self.pending_hotkey)
         self.config.set("hotkey_mode", self.hotkey_mode_combo.currentData())
+        self.config.set("speech_language", self.speech_language_combo.currentData())
         self.config.set("model_size", self.model_size_combo.currentData())
+        self.config.set("cloud_spelling_hints", self.spelling_check.isChecked())
+        self.config.set("live_cleanup_enabled", self.live_cleanup_check.isChecked())
         self.config.set("ai_enabled", self.ai_enabled_check.isChecked())
         self.config.set("ai_provider", self.ai_provider_combo.currentData())
         self.config.set("bg_audio_control", self.bg_audio_combo.currentData())

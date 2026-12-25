@@ -52,6 +52,8 @@ class ProcessingPipelineMixin:
             session.ai_provider = per_app.get(
                 "ai_provider", self.config.get("ai_provider", "gemini")
             )
+            session.cloud_spelling_hints = bool(self.config.get("cloud_spelling_hints", False))
+            session.live_cleanup_enabled = bool(self.config.get("live_cleanup_enabled", False))
             live_trans_enabled = bool(self.config.get("live_transcription_enabled", True))
             self._processor_thread = ProcessorThread(
                 session,
@@ -135,7 +137,13 @@ class ProcessingPipelineMixin:
                 logger.error("Failed to resume audio in stop error path", error=str(ae))
             return
 
-        if not getattr(session, "field_text", None):
+        target = getattr(session, "field_info", None) or {}
+        if (
+            not getattr(session, "field_text", None)
+            and not target.get("uia_id")
+            and target.get("is_text_field") is not False
+            and not target.get("internal")
+        ):
             try:
                 session.field_text = read_focused_field_text()
             except Exception:
@@ -256,7 +264,7 @@ class ProcessingPipelineMixin:
             self._latest_raw_text = raw or ""
             self._latest_cleaned_text = cleaned or ""
             if ai_failed:
-                self.show_toast("AI cleanup unavailable. Raw transcript used.")
+                self.show_toast("AI cleanup unavailable. Kept your dictation locally.")
             if not cleaned:
                 self._discard_completed_recovery(session)
                 log.info("processing_completed_empty")
@@ -490,6 +498,17 @@ class ProcessingPipelineMixin:
             try:
                 if transcript_saved:
                     self.main_window.refresh_history(highlight_latest=True)
+                    home = getattr(self.main_window, "home_page", None)
+                    if hasattr(home, "show_delivery"):
+                        if not success:
+                            message = "Paste failed. Use Copy latest to recover the text."
+                        elif not external_injection:
+                            message = "Added to the practice field."
+                        elif paste_sent:
+                            message = "Paste sent. Check the destination to confirm."
+                        else:
+                            message = "Text inserted."
+                        home.show_delivery(cleaned or raw, message)
                     self._discard_completed_recovery(session)
             except Exception:
                 logger.warning("post_injection_history_refresh_failed", exc_info=True)

@@ -45,7 +45,7 @@ class RecoveryPanel(QWidget):
         )
         self.hide()
 
-    def set_entries(self, entries, busy=False):
+    def set_entries(self, entries, busy=False, *, expanded=True):
         selected = self.picker.currentData()
         self._entries = entries
         self._busy = busy
@@ -58,7 +58,7 @@ class RecoveryPanel(QWidget):
         if index >= 0:
             self.picker.setCurrentIndex(index)
         self.picker.blockSignals(False)
-        self.setVisible(bool(entries))
+        self.setVisible(bool(entries) and expanded)
         self._selected()
 
     def _selected(self):

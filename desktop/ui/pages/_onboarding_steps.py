@@ -35,31 +35,54 @@ def _hotkey_display_name(value):
 def build_step_welcome(dialog):
     widget, layout = _step(
         1,
-        "Make room for your voice",
-        "Choose a shortcut, check your microphone, then try a sentence here.",
+        "Choose how to start dictating",
+        "Pick a shortcut, check your microphone and try a sentence.",
     )
     frame, content = section()
     content.addWidget(label("Your dictation shortcut", "SectionTitle"))
-    content.addWidget(
-        label(
-            "Click the field and press a key combination. Choose a shortcut that does not conflict with your other apps."
-        )
-    )
+    content.setSpacing(8)
+    content.setContentsMargins(18, 16, 18, 16)
     current = dialog._config.get("hotkey", "f9") if dialog._config else "f9"
     current = current if isinstance(current, str) and current else "f9"
     dialog._hotkey_edit = QKeySequenceEdit(QKeySequence(current))
     dialog._hotkey_edit.setAccessibleName("Dictation shortcut")
     dialog._hotkey_edit.setMaximumSequenceLength(1)
     dialog._hotkey_edit.keySequenceChanged.connect(dialog._hotkey_changed)
-    content.addWidget(dialog._hotkey_edit)
+    row = QHBoxLayout()
+    row.addWidget(dialog._hotkey_edit, 1)
+    for key in ("Tab", "F9"):
+        row.addWidget(
+            button(
+                "Use " + key,
+                lambda checked=False, k=key: dialog._hotkey_edit.setKeySequence(QKeySequence(k)),
+            )
+        )
+    content.addLayout(row)
     dialog._hotkey_status = label(
-        "Shortcut registration is checked when dictation starts.", "FieldHint"
+        "Choose F9 to keep Tab free for keyboard navigation.", "FieldHint"
     )
     content.addWidget(dialog._hotkey_status)
+    from audio.languages import LANGUAGES
+    from ui.widgets.combo_boxes import NonScrollComboBox
+
+    content.addWidget(label("Spoken language", "SectionTitle"))
+    dialog.language_combo = NonScrollComboBox()
+    dialog.language_combo.setAccessibleName("Spoken language")
+    for code, name in LANGUAGES.items():
+        dialog.language_combo.add_option(name, code)
+    language = dialog._config.get("speech_language", "en") if dialog._config else "en"
+    dialog.language_combo.setCurrentIndex(max(0, dialog.language_combo.findData(language)))
+    content.addWidget(dialog.language_combo)
+    content.addWidget(
+        label(
+            "For mixed speech, choose the language you use most.",
+            "FieldHint",
+        )
+    )
     layout.addWidget(frame)
     layout.addWidget(
         label(
-            "Local transcription runs on your computer. If you configure cloud transcription or formatting, audio or text is sent to the selected provider. You can review providers in Settings.",
+            "Offline speech stays on this device. Cloud transcription sends audio to your provider. Cloud cleanup sends text. Review both in Settings.",
             "StepBody",
         )
     )
@@ -115,7 +138,7 @@ def build_step_practice(dialog):
     widget, layout = _step(
         3,
         "Try one sentence",
-        "Keep this field focused and use your shortcut. For example: “I will send the notes after our meeting.”",
+        "Try a list. Say “Please bring a notebook, two pens and a charger.” Then check how Rota formatted it.",
     )
     dialog._practice_input = QTextEdit()
     dialog._practice_input.setAccessibleName("Dictation practice text")
@@ -140,14 +163,16 @@ def build_step_practice(dialog):
 def build_step_ready(dialog):
     widget, layout = _step(
         4,
-        "Your setup, at a glance",
+        "Review your setup",
         "Checked items reflect tests you completed in this session. You can revisit setup from Settings.",
     )
     frame, content = section()
     dialog._ready_shortcut = label("Shortcut", "SectionTitle")
+    dialog._ready_language = label("Language")
     dialog._ready_audio = label("Microphone: not checked")
     dialog._ready_practice = label("Dictation practice: not checked")
     content.addWidget(dialog._ready_shortcut)
+    content.addWidget(dialog._ready_language)
     content.addWidget(dialog._ready_audio)
     content.addWidget(dialog._ready_practice)
     layout.addWidget(frame)

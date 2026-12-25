@@ -4,7 +4,7 @@
 ; Output: installer-output\RotaAI-Setup.exe
 
 #define AppName "Rota AI"
-#define AppVersion "1.3.0"
+#define AppVersion "1.4.0"
 #define AppPublisher "Rota AI"
 #define AppURL "https://github.com/krthik20050/Rota-AI"
 #define AppExeName "RotaAI.exe"

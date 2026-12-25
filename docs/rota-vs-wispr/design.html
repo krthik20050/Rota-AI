@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rota · Desktop design study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 20% 0,#22364d,transparent 62%),#101822;color:#f3f6fa;font:15px/1.5 "Segoe UI Variable","Segoe UI",sans-serif;padding:5vh 5vw}button,input{font:inherit;color:inherit}button{border:1px solid transparent;background:transparent;border-radius:9px;padding:9px 15px;font-weight:550;cursor:pointer}button:hover{background:#33465c}button:focus-visible,input:focus-visible{outline:3px solid #b4e3ff;outline-offset:3px}main{max-width:1080px;margin:auto}.bar,.row,header,.split,nav,.badge{display:flex;align-items:center;gap:12px}.split,header{justify-content:space-between}.bar{padding:0 0 24px;justify-content:space-between;flex-wrap:wrap}.brand{font-size:22px;letter-spacing:-.8px;font-weight:650}.brand img{width:36px;height:36px}.quiet,small,time{color:#aebdd0}nav{background:#0d1520;padding:5px;border-radius:14px;gap:2px;flex-wrap:wrap}nav button{font-size:14px;color:#c3d1e2}nav [aria-pressed=true]{background:#304962;color:white;box-shadow:0 2px 8px #0003}
+.window{overflow:hidden;border-radius:21px;box-shadow:0 36px 95px #04080e75;border:1px solid #405166;background:#141d29}header{height:58px;background:#121a25;padding:0 26px;border-bottom:1px solid #304053;color:#c0cde1;font-size:14px}.lights{display:flex;gap:30px;font-size:19px;color:#f2f6fb}.layout{display:grid;grid-template-columns:228px 1fr;min-height:540px}aside{background:#121a25;padding:27px 15px;display:flex;flex-direction:column;gap:8px;border-right:1px solid #2a3749}aside button{text-align:left;font-weight:450;color:#bdccde;display:flex;align-items:center;gap:14px}aside b{font-size:13px;color:#aabbd0;font-weight:500;padding:8px 14px}aside [aria-pressed=true]{background:#25384b;color:#fff}aside svg,.circle svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.65;fill:none;stroke-linejoin:round;stroke-linecap:round}aside .bottom{margin-top:auto;font-size:13px;color:#b8cadd;padding:14px}
+section{padding:38px 44px 32px;min-width:0}h1,h2,p{margin:0}h1{font-size:32px;letter-spacing:-1.2px;line-height:1.18;font-weight:600;margin:10px 0 22px}h2{font-size:15px;font-weight:550}.badge{color:#9fe3d5;gap:8px;font-size:14px}.dot{width:8px;height:8px;border:2px solid currentColor;border-radius:100%}.amber{color:#ffcf8f}.wave{position:relative;display:grid;align-items:center;justify-items:center;overflow:hidden;height:156px;border:1px solid #3b526c;border-radius:16px;background:radial-gradient(ellipse at 52% 50%,#1d4759,#162b42 66%,#162537)}.wave>svg{width:100%;height:100%;position:absolute;inset:0}.pill{position:relative;display:flex;align-items:center;background:#0d161f;border:1px solid #7894a5;box-shadow:0 6px 18px #080e1666;border-radius:30px;padding:0 14px;height:42px;gap:13px}.pill svg{width:70px;height:27px}.stop{width:11px;height:11px;background:#f6faff;border-radius:3px}.info{padding:14px 2px 22px;font-size:14px;flex-wrap:wrap}kbd{font:inherit;font-size:13px;border:1px solid #657993;border-bottom-width:2px;border-radius:6px;padding:4px 8px;background:#202e3f;margin-right:4px}.paper{background:#1b2837;border:1px solid #35465b;border-radius:15px;padding:21px 23px}.paper p{font-size:18px;line-height:1.58;margin:15px 0 18px;letter-spacing:-.15px;white-space:pre-line}.primary{background:#a5e7dc;color:#0b2630}.primary:hover{background:#cdf7ed}.outline{border-color:#536981;color:#e1eaf3}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:17px}.actions button{font-size:14px}.choice{display:flex;width:100%;text-align:left;padding:16px 12px;justify-content:space-between;align-items:center;border-bottom:1px solid #445064;border-radius:2px}.choice span{display:block;font-size:13px;color:#b7c9dc;font-weight:400}.note{font-size:14px;color:#bdcce0;margin-top:20px;max-width:62ch}footer{padding-top:22px;color:#c5d3e5;font-size:14px;justify-content:space-between;flex-wrap:wrap}footer a{color:#b8e8ff}input{display:block;padding:12px;width:100%;margin-top:7px;background:#101a26;border:1px solid #7189a1;border-radius:8px}mark{background:#75532f;color:#ffe1b7;border-radius:4px;padding:1px 3px}.ok{color:#a5e7dc}.paper time{font-size:13px}.sub{font-size:14px;color:#bbcadd;margin-top:8px}#result{margin-top:15px;color:#ace9dd}#result:empty{display:none}
+@media(max-width:850px){body{padding:18px}.layout{grid-template-columns:1fr}aside{border:0;flex-direction:row;flex-wrap:wrap;padding:10px;gap:2px}aside b,aside .bottom,aside svg{display:none}aside button,nav button{font-size:13px;padding:8px}section{padding:20px}header{padding:0 15px}.info{gap:17px}.paper{padding:16px}h1{font-size:27px}.paper p{font-size:16px}.lights{gap:16px}footer{font-size:13px}.split{flex-wrap:wrap}}
+</style>
+<main>
+<div class="bar"><div class="row brand"><img src="../../desktop/assets/icon.ico" alt="">Rota <span class="quiet" style="font-size:14px;letter-spacing:0;font-weight:400">Desktop concept</span></div>
+<nav aria-label="Simulate a result">
+<button data-view="listen">Listening</button><button data-view="done">Delivered</button><button data-view="held">Choose field</button><button data-view="check">Unverified</button></nav></div>
+<div class="window">
+<header><span>Rota AI</span><span class="lights" aria-hidden="true"><span>−</span><span>□</span><span>×</span></span></header>
+<div class="layout"><aside><b>Workspace</b>
+<button data-view="home"><svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3Z"/></svg>Home</button>
+<button data-view="compare"><svg viewBox="0 0 24 24"><path d="M3 5h13M3 11h9M3 17h4m4 3 1-4L20 8l3 3-8 8Z"/></svg>Review words</button>
+<button data-view="dict"><svg viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Vocabulary</button>
+<button data-view="privacy"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6"/></svg>Privacy</button>
+<div class="bottom">Demo workspace<br>Sample text only</div></aside>
+<section><div id="page"></div><div role="status" id="result"></div></section></div></div>
+<footer class="row"><span>Interactive mockup. No microphone, clipboard or network access.</span><a href="README.md">Research &amp; test plan ↗</a></footer>
+</main>
+<script>
+const page=document.querySelector('#page'),result=document.querySelector('#result')
+let word='Rota',local=false,view='listen',target='Message',saved=false
+function wave(){
+ let paths='',bars=''
+ for(let i=0;i<26;i++){
+  let d=''
+  for(let x=0;x<=760;x+=2){
+    let t=x/760,h=45*Math.exp(-Math.pow((t-.27)/.18,2))+39*Math.exp(-Math.pow((t-.74)/.16,2))
+    let y=80+h*Math.sin(t*16+i*.105)*Math.cos(i*.055+t*2.2)+16*Math.sin(t*11-i*.082)
+    d+=(x?'L':'M')+x+' '+y.toFixed(1)
+  }
+  paths+='<path d="'+d+'" stroke="url(#b)" stroke-opacity="'+(.25+i*.017)+'"/>'
+ }
+ for(let i=0;i<21;i++){let y=[3,5,8,4,7,12,8,5,4,6,10,8,4,6,9,11,8,4,6,4,2][i];bars+='<path d="M'+(3+i*3.2)+' '+(14-y)+'v'+2*y+'"/>'}
+ return '<div class="wave"><svg viewBox="0 0 760 160" fill="none" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="b"><stop stop-color="#829dff"/><stop offset=".5" stop-color="#a1eadf"/><stop offset="1" stop-color="#75c7ff"/></linearGradient></defs>'+paths+'</svg><button class="pill" aria-label="Finish simulated dictation" data-view="done"><svg viewBox="0 0 70 28" stroke="#aff4de" stroke-width="2.1" stroke-linecap="round">'+bars+'</svg><span class="stop"></span></button></div>'
+}
+function show(v){
+ view=v; result.textContent=''
+ let final='Please send the Rota prototype to Meera on Tuesday. Include the updated Windows installer.'
+ let heard='Um, please send the <mark>Rhoda</mark> prototype to Meera on <mark>Monday, sorry, Tuesday</mark>. Include the updated Windows installer.'
+ let escape=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+ let action=(id,text,cls='outline')=>'<button class="'+cls+'" data-view="'+id+'">'+text+'</button>'
+ let title=(state,text,warn=false)=>'<div class="badge '+(warn?'amber':'')+'"><i class="dot"></i>'+state+'</div><h1>'+text+'</h1>'
+ let sample='<div class="paper"><div class="split"><h2>Cleaned draft</h2><time>English · Clean</time></div><p>'+final+'</p><div class="actions">'+action('compare','Review changes')+action('held','Try another field')+'</div></div>'
+ let route=local?'On this device':'Cloud cleanup'
+ if(v==='listen'||v==='home')page.innerHTML=title(v==='home'?'Ready':'Listening',v==='home'?'Ready when you are':'ChatGPT in Brave')+(v==='listen'?wave():'<div class="paper"><p>The floating bar stays hidden until you start.</p>'+action('listen','Try a dictation','primary')+'</div>')+'<div class="split info"><span><kbd>Left Alt</kbd> Tap to '+(v==='listen'?'finish':'start')+'</span><span class="quiet">'+route+' · English</span></div>'+(v==='listen'?'<div class="paper"><div class="split"><h2>Live transcript</h2><span class="quiet">Preview</span></div><p>'+heard+'</p></div>':sample)
+ if(v==='done')page.innerHTML=title('✓ Verified in this simulation','Inserted into '+target)+sample+'<p class="note">The complete sentence matched the destination. Nothing was submitted.</p>'
+ if(v==='held')page.innerHTML=title('Draft held','Choose where to paste',true)+'<div class="paper"><h2>Two available fields in Mail</h2><button class="choice" data-view="subject"><div>Subject<span>Single line</span></div><kbd>1</kbd></button><button class="choice" data-view="body"><div>Message<span>Compose email</span></div><kbd>2</kbd></button><p>'+final+'</p><div class="actions">'+action('copy','Copy draft')+action('cancel','Keep for later')+'</div></div><p class="note">No text has been inserted. Escape keeps this draft.</p>'
+ if(v==='check')page.innerHTML=title('Paste sent · Unverified','Check the field first',true)+'<div class="paper"><p>'+final+'</p><div class="actions">'+action('seen','It’s there','primary')+action('held','It’s missing')+'</div></div><p class="note">Rota couldn’t read the destination. It won’t paste again unless you choose a field.</p>'
+ if(v==='compare')page.innerHTML=title('Review words','What changed?')+'<div class="paper"><h2 class="quiet">Heard</h2><p>'+heard+'</p><h2 class="ok">Cleaned</h2><p>'+final+'</p></div><div class="actions">'+action('dict','Remember a spelling','primary')+action('home','Done')+'</div>'
+ if(v==='dict')page.innerHTML=title('Vocabulary','Teach Rota a name')+'<div class="paper"><label>When you say “Rhoda” in this project, suggest<input id="term" maxlength="60" value="'+escape(word)+'"></label><p class="sub">Scope · Rota project only</p><div class="actions">'+action('save','Save spelling','primary')+action('forget','Forget')+'</div></div><p class="note">'+(saved?'Saved in this preview until you close it.':'Review a suggestion before applying it. Existing drafts stay unchanged.')+'</p>'
+ if(v==='privacy')page.innerHTML=title('Privacy','Where your audio goes')+'<div class="paper"><h2>ChatGPT in Brave</h2><p>'+(local?'Audio and processing stay on this device. Cloud fallback is off.':'Speech and early drafts may go to your chosen provider before you stop, even if you cancel.')+'</p>'+action('toggle',local?'Allow cloud processing':'Use local only','primary')+'</div><p class="note">This control changes the simulation only.</p>'
+ document.querySelectorAll('nav button,aside button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===v||(b.dataset.view==='home'&&['listen','done','held','check'].includes(v))))
+}
+function select(v){
+ if(v==='copy'){result.textContent='Copy simulated. Your clipboard is unchanged.';return}
+ if(v==='toggle'){local=!local;show('privacy');return}
+ if(v==='subject'||v==='body'){target=v==='body'?'Message':'Subject';show('done');return}
+ if(v==='save'||v==='forget'){word=v==='forget'?'Rota':document.querySelector('#term').value.trim();saved=v==='save'&&!!word;show('dict');result.textContent=saved?'Spelling saved in this preview.':'No saved spelling.';return}
+ if(v==='cancel'||v==='seen'){show('home');result.textContent=v==='seen'?'Marked as received by you.':'Draft kept in this preview.';return}
+ if(v==='listen'||v==='done')target='ChatGPT'
+ show(v)
+}
+document.addEventListener('click',e=>{let b=e.target.closest('[data-view]');if(b)select(b.dataset.view)})
+document.addEventListener('keydown',e=>{if(view==='held'&&['1','2','Escape'].includes(e.key))select({'1':'subject','2':'body',Escape:'cancel'}[e.key])})
+show(['listen','held','done','check','compare','privacy','dict','home'].includes(location.hash.slice(1))?location.hash.slice(1):'listen')
+</script></html>

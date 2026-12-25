@@ -11,6 +11,13 @@ from pathlib import Path
 
 import numpy as np
 
+from audio.languages import (
+    INDIAN_ENGLISH,
+    SCRIPT_HINTS,
+    compatible_model,
+    valid_script,
+    whisper_language,
+)
 from utils.log import get_logger
 
 logger = get_logger(__name__)
@@ -49,6 +56,9 @@ def _strip_hallucinations(text: str) -> str:
     """Remove Whisper's known end-of-clip artifacts. Returns empty string if matched."""
     stripped = text.strip()
     if not stripped:
+        return ""
+    # A decoder loop can repeat the same syllable dozens of times.
+    if re.search(r"([^\s]{1,8})\1{11,}", stripped):
         return ""
     if _HALLUCINATION_RE.match(stripped):
         logger.debug("hallucination_stripped text=%r", stripped[:60])
@@ -119,8 +129,10 @@ class AudioTranscriber:
         compute_type: str = "int8",
         cpu_threads: int = 0,
         transcription_quality: str = "balanced",
+        speech_language: str = "en",
     ):
-        self._model_size = model_size
+        self.speech_language = speech_language
+        self._model_size = compatible_model(model_size, speech_language)
         self._device = device
         self._compute_type = compute_type
         self._cpu_threads = cpu_threads
@@ -179,8 +191,8 @@ class AudioTranscriber:
 
         logger.info("loading_local_whisper model=%s cpu_threads=%d", self._model_size, cpu_threads)
         model_source = self._model_size
-        if getattr(sys, "frozen", False) and self._model_size == "base.en":
-            bundled = Path(sys._MEIPASS) / "models" / "base.en"
+        if getattr(sys, "frozen", False) and self._model_size in {"base.en", "base"}:
+            bundled = Path(sys._MEIPASS) / "models" / self._model_size
             if bundled.is_dir():
                 model_source = str(bundled)
         self.model = WhisperModel(
@@ -295,26 +307,72 @@ class AudioTranscriber:
                 self._groq_client = Groq(api_key=self._groq_api_key, max_retries=0)
             return self._groq_client
 
+    def _asr_hint(self, cloud):
+        if self._initial_prompt:
+            return self._initial_prompt
+        if self.speech_language == "en-IN" and not cloud:
+            return INDIAN_ENGLISH
+        if not cloud or self.speech_language in {"ml", "ta"}:
+            return SCRIPT_HINTS.get(self.speech_language, "")
+        return ""
+
+    def _with_spellings(self, hint, context, *, cloud):
+        if self._initial_prompt or whisper_language(self.speech_language) != "en":
+            return hint
+        if cloud and not getattr(context, "cloud_spelling_hints", False):
+            return hint
+        terms = getattr(context, "spelling_terms", ())
+        if not isinstance(terms, list | tuple) or not terms:
+            return hint
+        # A single name must still be a valid dictation under echo filtering.
+        names = ", ".join(terms[:8])
+        if len(terms) == 1:
+            names = "Rota, " + names
+        return f"{hint} {names}.".strip()
+
+    def _checked_text(self, text, hint):
+        result = _strip_hallucinations(text)
+        if hint and len(result) > 5:
+            examples = [hint, *hint.split(". ")]
+            if any(
+                result.strip(" .।").casefold() == example.strip(" .।").casefold()
+                for example in examples
+            ):
+                return ""
+        return result if valid_script(result, self.speech_language) else ""
+
     def _transcribe_groq(self, audio: np.ndarray, app_context: any = None) -> str:
         """Keep formatting instructions out of Whisper audio context."""
         wav_bytes = _numpy_to_wav_bytes(audio)
         client = self._get_groq_client()
         kwargs: dict = {
             "file": ("audio.wav", wav_bytes, "audio/wav"),
-            "model": _GROQ_MODEL,
+            "model": "whisper-large-v3" if self.speech_language in {"ml", "ta"} else _GROQ_MODEL,
             "response_format": "text",
             "temperature": 0.0,
             "timeout": 15,  # seconds — prevent hanging when Groq is slow
         }
-        if self._initial_prompt:
-            kwargs["prompt"] = self._initial_prompt
+        language = whisper_language(self.speech_language)
+        if language:
+            kwargs["language"] = language
+        hint = self._asr_hint(True)
+        if (
+            not hint
+            and language == "en"
+            and getattr(app_context, "process_name", "").lower()
+            in {"brave.exe", "chrome.exe", "msedge.exe", "chatgpt.exe", "codex.exe", "firefox.exe"}
+        ):
+            hint = "Rota, Brave, ChatGPT, Codex, browser, website, text box, dictation, transcription, clipboard."
+        hint = self._with_spellings(hint, app_context, cloud=True)
+        if hint:
+            kwargs["prompt"] = hint
         response = client.audio.transcriptions.create(**kwargs)
         text = (
             response
             if isinstance(response, str)
             else (response.text if hasattr(response, "text") else str(response))
         )
-        return _strip_hallucinations(text.strip())
+        return self._checked_text(text.strip(), hint)
 
     def _transcribe_local(
         self,
@@ -344,7 +402,7 @@ class AudioTranscriber:
         kwargs: dict = {
             "beam_size": beam_size,
             "best_of": best_of,
-            "language": "en",
+            "language": whisper_language(self.speech_language),
             "temperature": 0.0,
             "no_speech_threshold": 0.6,
             "compression_ratio_threshold": 2.4,
@@ -353,10 +411,11 @@ class AudioTranscriber:
             "vad_filter": False,
         }
 
-        if self._initial_prompt:
-            kwargs["initial_prompt"] = self._initial_prompt
+        hint = self._with_spellings(self._asr_hint(False), app_context, cloud=False)
+        if hint:
+            kwargs["initial_prompt"] = hint
         segs, _ = self.model.transcribe(audio, **kwargs)
-        return _strip_hallucinations(" ".join(seg.text for seg in segs).strip())
+        return self._checked_text(" ".join(seg.text for seg in segs).strip(), hint)
 
     def _preprocess_audio(self, audio: np.ndarray) -> np.ndarray:
         """DC-remove, normalize, and optionally denoise before transcription."""

@@ -56,7 +56,10 @@ common_hiddenimports = [
 
 platform_hiddenimports = []
 if IS_WINDOWS:
+    import comtypes.client
+    comtypes.client.GetModule("UIAutomationCore.dll")
     platform_hiddenimports = [
+        "comtypes.gen.UIAutomationClient",
         # pynput / keyboard system hooks
         "pynput.keyboard._win32",
         "pynput.mouse._win32",
@@ -101,10 +104,12 @@ elif IS_LINUX:
     ]
 
 speech_data = collect_data_files("faster_whisper", includes=["assets/*.onnx"])
-if IS_WINDOWS and os.environ.get("ROTA_BASE_EN_DIR"):
-    weights = Path(os.environ["ROTA_BASE_EN_DIR"])
+for variable, model in [("ROTA_BASE_EN_DIR", "base.en"), ("ROTA_BASE_DIR", "base")]:
+    if not IS_WINDOWS or not os.environ.get(variable):
+        continue
+    weights = Path(os.environ[variable])
     for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
-        speech_data.append((str(weights / name), "models/base.en"))
+        speech_data.append((str(weights / name), f"models/{model}"))
 
 block_cipher = None
 

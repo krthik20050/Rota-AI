@@ -2,11 +2,23 @@
 
 from datetime import UTC, datetime, timedelta
 
-from PySide6.QtCore import QThread, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QMessageBox, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QHBoxLayout,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
-from ui.components.history_item import HistoryItemWidget
 from ui.components.hub import button, label
+from ui.components.landscape import Landscape
+from ui.components.recovery_panel import RecoveryPanel
+from ui.pages.insights_page import comparison_markup
 
 
 class _ReformatThread(QThread):
@@ -33,18 +45,21 @@ class HistoryPage(QWidget):
         self._worker = None
         self._signature = None
         root = QVBoxLayout(self)
-        root.setContentsMargins(40, 32, 40, 32)
-        root.setSpacing(16)
-        root.addWidget(label("History", "PageTitle"))
-        root.addWidget(label("Your words are here when you need them. Stored on this device."))
-        row = QHBoxLayout()
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search your dictations")
-        self.search.setAccessibleName("Search dictation history")
+        root.setContentsMargins(16, 14, 16, 20)
+        root.setSpacing(12)
+        self.banner = Landscape("History")
+        root.addWidget(self.banner)
+        self.search = QLineEdit(self)
+        self.search.hide()
         self.search.textChanged.connect(self.refresh)
-        row.addWidget(self.search, 1)
-        row.addWidget(button("Refresh", self.refresh))
-        root.addLayout(row)
+        self.recovery_panel = RecoveryPanel()
+        self.recovery_toggle = button("Saved recordings")
+        self.recovery_toggle.setCheckable(True)
+        self.recovery_toggle.hide()
+        self.recovery_toggle.toggled.connect(self.recovery_panel.setVisible)
+        root.addWidget(self.recovery_toggle)
+        self.recovery_toggle.toggled.connect(self.banner.setHidden)
+        root.addWidget(self.recovery_panel)
         self.notice = label("")
         self.notice.hide()
         root.addWidget(self.notice)
@@ -56,13 +71,66 @@ class HistoryPage(QWidget):
         self.items.setContentsMargins(0, 0, 12, 0)
         self.items.setSpacing(12)
         self.scroll.setWidget(self.content)
-        root.addWidget(self.scroll, 1)
+        split = QHBoxLayout()
+        root.addLayout(split, 1)
+        self.scroll.setFixedWidth(252)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        split.addWidget(self.scroll)
+        self.detail = QScrollArea()
+        self.detail.setWidgetResizable(True)
+        panel = QWidget()
+        panel.setObjectName("PageContent")
+        self.detail.setWidget(panel)
+        split.addWidget(self.detail, 1)
+        body = QVBoxLayout(panel)
+        body.setContentsMargins(14, 0, 6, 8)
+        body.setSpacing(14)
+        title = QHBoxLayout()
+        self.stamp = label("", "GuideTitle")
+        title.addWidget(self.stamp, 1)
+        options = button("···")
+        menu = QMenu(options)
+        for caption, callback in [
+            ("Format again", self._retry),
+            ("Restore original", self._undo),
+            ("Delete dictation", self._delete),
+        ]:
+            menu.addAction(caption, lambda checked=False, f=callback: f(self.selected))
+        options.setMenu(menu)
+        title.addWidget(options)
+        body.addLayout(title)
+        self.original = label("")
+        self.final = label("")
+        for name, field in [("Original", self.original), ("Final text", self.final)]:
+            body.addWidget(label(name, "DateHeading"))
+            field.setTextFormat(Qt.TextFormat.RichText)
+            field.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            body.addWidget(field)
+        actions = QHBoxLayout()
+        actions.addWidget(
+            button("Copy text", lambda: QApplication.clipboard().setText(self.value), True)
+        )
+        actions.addWidget(button("Add to dictionary", self._add_word))
+        actions.addStretch()
+        body.addLayout(actions)
+        body.addStretch()
+        self.selected = None
+        self.group = QButtonGroup(self)
         self.refresh()
+
+    def set_recoveries(self, entries, busy=False):
+        self.recovery_toggle.setVisible(bool(entries))
+        if not entries:
+            self.recovery_toggle.setChecked(False)
+        self.recovery_panel.set_entries(
+            entries, busy=busy, expanded=self.recovery_toggle.isChecked()
+        )
 
     def refresh(self, *_):
         rows = self.history_manager.get_entries(self.search.text())
         days = int(self.config.get("history_days", 2)) if self.config else 0
         date_display = self.config.get("date_display", "relative") if self.config else "relative"
+        has_entries = bool(rows)
         if days:
             cutoff = datetime.now().astimezone().date() - timedelta(days=days - 1)
 
@@ -74,7 +142,7 @@ class HistoryPage(QWidget):
                     return True
 
             rows = [row for row in rows if shown(row)]
-        signature = (self.search.text(), date_display, days, tuple(rows))
+        signature = (self.search.text(), date_display, days, has_entries, tuple(rows))
         if self._signature == signature:
             return
         self._signature = signature
@@ -89,7 +157,9 @@ class HistoryPage(QWidget):
                 label(
                     "No matching dictations"
                     if self.search.text()
-                    else "Your words will be waiting here.",
+                    else "No dictations in this date range"
+                    if has_entries
+                    else "No dictations yet",
                     "EmptyTitle",
                 )
             )
@@ -97,16 +167,67 @@ class HistoryPage(QWidget):
                 label(
                     "Try a different search."
                     if self.search.text()
-                    else "Use your shortcut in a text field. If insertion fails, recover your transcript here."
+                    else "Change the history range in Settings to see older dictations"
+                    if has_entries
+                    else "Your next saved dictation will appear here"
                 )
             )
+        self.detail.setVisible(bool(rows))
+        self.entries = {}
+        previous = None
         for entry in rows:
-            item = HistoryItemWidget(*entry, date_display=date_display)
-            item.delete_requested.connect(self._delete)
-            item.undo_requested.connect(self._undo)
-            item.retry_requested.connect(self._retry)
-            self.items.addWidget(item)
+            try:
+                dt = datetime.fromisoformat(str(entry[1]))
+                dt = dt.replace(tzinfo=dt.tzinfo or UTC).astimezone()
+                date = dt.strftime("%b %d, %Y")
+                if date_display == "relative" and dt.date() == datetime.now().date():
+                    date = "Today"
+                time = dt.strftime("%I:%M %p").lstrip("0")
+            except ValueError:
+                date, time = "History", str(entry[1])
+            if previous != date:
+                self.items.addWidget(label(date, "SectionHeading"))
+                previous = date
+            value = entry[3] or entry[2] or ""
+            preview = " ".join(value.split()).replace("&", "&&")
+            btn = button(
+                time
+                + "   │   "
+                + preview[:14]
+                + ("\n" + preview[14:38] + "…" if len(preview) > 14 else "")
+            )
+            btn.setObjectName("Entry")
+            btn.setCheckable(True)
+            self.group.addButton(btn)
+            btn.clicked.connect(lambda _, key=entry[0]: self.select_entry(key))
+            self.items.addWidget(btn)
+            self.entries[entry[0]] = (btn, time, entry[2] or "", value)
         self.items.addStretch()
+        if rows:
+            self.select_entry(self.selected if self.selected in self.entries else rows[0][0])
+
+    def select_entry(self, key):
+        if key not in self.entries:
+            return
+        self.selected = key
+        btn, time, raw, self.value = self.entries[key]
+        btn.setChecked(True)
+        self.stamp.setText(time)
+        from html import escape
+
+        if max(len(raw), len(self.value)) <= 220:
+            left, right = comparison_markup(raw, self.value)
+        else:
+            left, right = [escape(v).replace("\n", "<br>") for v in (raw, self.value)]
+        self.original.setText(left)
+        self.final.setText(right)
+        self.detail.verticalScrollBar().setValue(0)
+
+    def _add_word(self):
+        word = self.final.selectedText() or self.original.selectedText()
+        hub = self.window()
+        hub._select_page("dictionary")
+        hub.dictionary_page.open_add(word)
 
     def _delete(self, entry_id):
         if (
@@ -162,3 +283,5 @@ class HistoryPage(QWidget):
 
     def set_history_font(self, font):
         self.content.setFont(font)
+        self.original.setFont(font)
+        self.final.setFont(font)

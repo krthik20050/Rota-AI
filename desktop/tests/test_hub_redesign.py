@@ -144,3 +144,41 @@ def test_clipboard_restore_respects_later_user_copy(monkeypatch, changed):
         copy.assert_not_called()
     else:
         copy.assert_called_once_with("previous clipboard")
+
+
+def test_compact_settings_keep_dark_palette_after_font_change(local_data):
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QFormLayout, QLabel
+
+    config, history = local_data
+    hub = MainWindow(history, lambda: None, lambda: None, config=config)
+    assert len(hub.findChildren(QLabel, "RotaMark")) == 1
+    assert hub.findChild(QLabel, "Wordmark").text() == "Rota"
+    config.set("ui_font_size", 16)
+    hub.apply_font_settings()
+    assert "font-size: 16px" in hub.styleSheet()
+    assert hub.palette().color(QPalette.ColorRole.Base).lightness() < 64
+    page = hub.settings_page
+    forms = page.findChildren(QFormLayout)
+    assert forms and all(
+        form.rowWrapPolicy() == QFormLayout.RowWrapPolicy.WrapAllRows for form in forms
+    )
+    assert page._category_tabs.count() == 6
+
+
+def test_edition_a_navigation_and_search(local_data):
+    config, history = local_data
+    config.set("hotkey", "mouse_middle")
+    history.add_entry("green mountains", "Green mountains.", False)
+    hub = MainWindow(history, lambda: None, lambda: None, config=config)
+    assert "help" in hub.page_indexes
+    for key, btn in hub.nav_buttons.items():
+        btn.click()
+        assert btn.text().strip() == key.title()
+        assert hub.content_stack.currentIndex() == hub.page_indexes[key]
+    hub._select_page("home")
+    hub.search.setText("mountains")
+    hub.search.returnPressed.emit()
+    assert hub.history_page.search.text() == "mountains"
+    assert hub.history_page.final.text()
+    assert config.get("hotkey") == "mouse_middle"
