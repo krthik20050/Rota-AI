@@ -296,7 +296,7 @@ def capture_target():
     }:
         from injection.browser_target import capture
 
-        return capture(start)
+        return capture(start, user32.GetForegroundWindow)
     if _native_edit(kind) or (start.get("is_text_field") and start.get("focused_hwnd") != hwnd):
         return start
     if start.get("exe_name") in _BROWSER_AND_ELECTRON or kind in {"#32768", "#32769"}:

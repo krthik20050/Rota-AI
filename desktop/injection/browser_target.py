@@ -127,20 +127,18 @@ def _search_scope(auto, ui, initial, start):
     return _document(auto, ui, initial)
 
 
-def capture(start):
+def capture(start, foreground_window):
     """Only search a focused document, never browser chrome or another tab."""
-    import win32gui
-
     blocked = dict(start, is_text_field=False)
     try:
         auto, ui = _client()
-        if win32gui.GetForegroundWindow() != start["hwnd"]:
+        if foreground_window() != start["hwnd"]:
             return blocked
         element = auto.GetFocusedElement()
         if element.CurrentControlType == ui.UIA_PaneControlTypeId:
             # Cold Chromium accessibility trees can initially report only a pane.
             time.sleep(0.045)
-            if win32gui.GetForegroundWindow() != start["hwnd"]:
+            if foreground_window() != start["hwnd"]:
                 return blocked
             element = auto.GetFocusedElement()
         if element.CurrentIsPassword:
@@ -188,7 +186,7 @@ def capture(start):
             if fields.Length > 25:
                 return blocked
             candidate = _choose_editor(fields.GetElement(i) for i in range(fields.Length))
-            if candidate is None or win32gui.GetForegroundWindow() != start["hwnd"]:
+            if candidate is None or foreground_window() != start["hwnd"]:
                 return blocked
             if not auto.CompareElements(initial, auto.GetFocusedElement()):
                 return blocked
@@ -200,7 +198,7 @@ def capture(start):
                 time.sleep(0.012)
             else:
                 return blocked
-        if not _usable(element) or win32gui.GetForegroundWindow() != start["hwnd"]:
+        if not _usable(element) or foreground_window() != start["hwnd"]:
             return blocked
         identity = _identity(element)
         return dict(start, uia_id=identity, is_text_field=True) if identity else blocked

@@ -1,17 +1,7 @@
 export const runtime = "nodejs";
 
-// /api/download?platform=windows|macos|linux
-//
-// Resolves the requested platform against the *actual* assets published on the
-// latest GitHub release, instead of hardcoding filenames. The hardcoded names
-// drifted from what the release pipeline uploaded (the release ships
-// "RotaAI.exe" while this route demanded "RotaAI-Setup.exe"), so every download
-// button on the website 404'd upstream and surfaced as a 502.
-//
-// We redirect (302) to GitHub's browser_download_url rather than proxying the
-// binary: the installer is ~300 MB and streaming it through a serverless
-// function risks function timeouts and double bandwidth.
-
+// The release workflow verifies the Windows installer name before publication.
+// Other platforms can use multiple filenames, so resolve them from the asset list.
 const REPO = "krthik20050/Rota-AI";
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
@@ -19,14 +9,12 @@ const REQUEST_TIMEOUT_MS = 5000;
 
 /** Exact asset filenames to look for, in priority order per platform. */
 const EXACT_NAMES: Record<string, string[]> = {
-  windows: ["RotaAI-Setup.exe", "RotaAI.exe"],
   macos: ["RotaAI-macOS.zip", "RotaAI-macOS.dmg"],
   linux: ["RotaAI.AppImage"],
 };
 
 /** Extension-based fallback when no exact name matches (e.g. renamed builds). */
 const EXTENSION_HINTS: Record<string, RegExp> = {
-  windows: /\.exe$/i,
   macos: /\.(zip|dmg)$/i,
   linux: /\.appimage$/i,
 };
@@ -40,7 +28,7 @@ function normalizePlatform(raw: string | null): string {
   const value = (raw ?? "windows").trim().toLowerCase();
   if (value === "win") return "windows";
   if (value === "mac" || value === "darwin" || value === "osx") return "macos";
-  return value in EXACT_NAMES ? value : "windows";
+  return Object.hasOwn(EXACT_NAMES, value) ? value : "windows";
 }
 
 function findAsset(assets: ReleaseAsset[], platform: string): ReleaseAsset | null {
@@ -88,6 +76,16 @@ async function resolveAssetUrl(platform: string): Promise<string | null> {
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const platform = normalizePlatform(url.searchParams.get("platform"));
+
+  if (platform === "windows") {
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: RELEASES_PAGE + "/download/RotaAI-Setup.exe",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
 
   const assetUrl = await resolveAssetUrl(platform);
   if (assetUrl) {

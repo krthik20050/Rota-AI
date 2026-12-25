@@ -50,12 +50,10 @@ def test_cues_have_smooth_edges(cue):
 
 @pytest.mark.parametrize("focus_changed", [False, True])
 def test_button_to_editor_requires_stable_focus(monkeypatch, focus_changed):
-    import sys
     from unittest.mock import MagicMock
 
     from injection import browser_target as bt
 
-    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(GetForegroundWindow=lambda: 9))
     auto, ui = MagicMock(), MagicMock()
     button = MagicMock(CurrentIsPassword=False, CurrentControlType=50000)
     doc = MagicMock(CurrentControlType=ui.UIA_DocumentControlTypeId)
@@ -69,7 +67,7 @@ def test_button_to_editor_requires_stable_focus(monkeypatch, focus_changed):
     auto.CompareElements.side_effect = lambda a, b: a is b
     monkeypatch.setattr(bt, "_client", lambda: (auto, ui))
     monkeypatch.setattr(bt, "_usable", lambda el: el is editor)
-    result = bt.capture({"hwnd": 9})
+    result = bt.capture({"hwnd": 9}, lambda: 9)
     if focus_changed:
         editor.SetFocus.assert_not_called()
         assert not result["is_text_field"]

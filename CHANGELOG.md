@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
+
+- Update the website dependencies and resolve the Windows installer through GitHub’s latest published release.
 
 - Edition A brings illustrated headings, labeled navigation and search to the desktop app. History compares original and final text, with saved audio under Saved recordings.
 - On Windows, choose middle-click for hands-free dictation. This takes over normal middle-click actions while Rota runs. Scrolling remains available.
