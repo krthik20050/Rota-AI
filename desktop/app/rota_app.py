@@ -153,7 +153,11 @@ class RotaApp(
 
         self.state = RecordingState.IDLE
         self._start_time = 0
-        self._current_model_size = str(self.config.get("model_size") or "base")
+        from audio.languages import compatible_model
+
+        self._current_model_size = compatible_model(
+            str(self.config.get("model_size") or "base"), self.config.get("speech_language", "en")
+        )
         self._current_cpu_threads = int(self.config.get("cpu_threads", 0))
         self._state_lock = threading.RLock()
         self._hotkey_last_trigger_at = 0.0
@@ -205,7 +209,7 @@ class RotaApp(
             self.config.get("ui_font_size", 14) if scope in ("app", "overlay") else 14,
         )
         self.overlay.set_reduced_motion(bool(self.config.get("reduced_motion", False)))
-        self.overlay.set_idle_visible(bool(self.config.get("show_rota_bar", True)))
+        self.overlay.set_idle_visible(bool(self.config.get("show_rota_bar", False)))
 
         self.hotkey_bridge = HotkeySignalBridge()
         self.hotkey_bridge.start_requested.connect(self._handle_hotkey_start)
@@ -224,6 +228,7 @@ class RotaApp(
             ai_processor=self.ai_processor if self.config.get("ai_enabled") else None,
             config=self.config,
         )
+        self.recorder.audio_level_signal.connect(self.main_window.home_page.on_audio_level)
         self.main_window.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         if sys.platform == "win32":
             from injection.windows_input import set_taskbar_identity
@@ -314,7 +319,7 @@ class RotaApp(
         from ui.onboarding import OnboardingDialog
 
         self._onboarding_dlg = OnboardingDialog(config=self.config, parent=None)
-        self._onboarding_dlg.practice_ready.connect(self._deferred_startup)
+        self._onboarding_dlg.practice_ready.connect(self._prepare_practice_settings)
         self._onboarding_dlg.practice_requested.connect(self._start_practice)
         self._onboarding_dlg.practice_cancelled.connect(self._cancel_recording)
         self._onboarding_dlg.finished_signal.connect(self._on_onboarding_done)
@@ -326,7 +331,7 @@ class RotaApp(
         )
         self._onboarding_dlg.show()
         if self._onboarding_dlg._step == self._onboarding_dlg._PRACTICE:
-            self._deferred_startup()
+            self._prepare_practice_settings()
 
     def _show_audio_setup(self):
         existing = getattr(self, "_onboarding_dlg", None)
@@ -335,6 +340,17 @@ class RotaApp(
             return
         self._show_onboarding()
         self._onboarding_dlg._show_step(self._onboarding_dlg._AUDIO)
+
+    def _prepare_practice_settings(self):
+        from audio.languages import compatible_model
+
+        if getattr(self, "_runtime_started", False):
+            self._apply_settings()
+            return
+        self._current_model_size = compatible_model(
+            self.config.get("model_size", "base.en"), self.config.get("speech_language", "en")
+        )
+        self._deferred_startup()
 
     def _on_onboarding_done(self):
         from app.service_wiring import _inject_api_keys
@@ -347,12 +363,14 @@ class RotaApp(
             )
         self._onboarding_dlg = None
         self._onboarding_pending = False
+        if getattr(self, "_runtime_started", False):
+            self._apply_settings()
         QTimer.singleShot(50, self._show_main_after_onboarding)
 
     def _show_main_after_onboarding(self):
         self.main_window.show()
         if not getattr(self, "_runtime_started", False):
-            QTimer.singleShot(100, self._deferred_startup)
+            QTimer.singleShot(100, self._prepare_practice_settings)
 
     def _create_tray(self):
         tray = RotaTrayIcon(icon_path=self._icon_path)
@@ -413,7 +431,7 @@ class RotaApp(
         hotkey_ok = self._start_hotkey_listener()
         self._load_transcriber_async(self._current_model_size)
         self._run_startup_health_checks(hotkey_ok)
-        if self.config.get("show_rota_bar", True):
+        if self.config.get("show_rota_bar", False):
             self.overlay.show_overlay()
 
         # History display range is a reversible filter, never a retention policy.
@@ -725,10 +743,17 @@ class RotaApp(
                 gemini_key=os.environ.get("GEMINI_API_KEY", ""),
             )
 
-        new_model_size = str(self.config.get("model_size") or "base")
+        from audio.languages import compatible_model
+
+        language = self.config.get("speech_language", "en")
+        new_model_size = compatible_model(str(self.config.get("model_size") or "base"), language)
         new_cpu_threads = int(self.config.get("cpu_threads", 0))
         if (
             self._current_model_size != new_model_size
+            or (
+                self.transcriber is not None
+                and getattr(self.transcriber, "speech_language", "en") != language
+            )
             or self._current_cpu_threads != new_cpu_threads
         ):
             self._current_model_size = new_model_size
@@ -746,8 +771,8 @@ class RotaApp(
         self.overlay.set_reduced_motion(bool(self.config.get("reduced_motion", False)))
         self.overlay.set_hands_free(self.config.get("hotkey_mode", "toggle") != "hold")
         self.recorder.input_device = self.config.get("microphone_device", "") or None
-        self.overlay.set_idle_visible(bool(self.config.get("show_rota_bar", True)))
-        if self.config.get("show_rota_bar", True):
+        self.overlay.set_idle_visible(bool(self.config.get("show_rota_bar", False)))
+        if self.config.get("show_rota_bar", False):
             self.overlay.show_overlay()
         elif self.state == RecordingState.IDLE:
             self.overlay.hide_overlay()

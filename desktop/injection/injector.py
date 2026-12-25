@@ -120,7 +120,9 @@ class TextInjector:
 
         self.last_target_issue = ""
         target = (field_info or {}).get("hwnd")
-        browser = (field_info or {}).get("exe_name", "").lower() in {
+        browser = bool((field_info or {}).get("uia_id")) or (field_info or {}).get(
+            "exe_name", ""
+        ).lower() in {
             "msedge.exe",
             "chrome.exe",
             "brave.exe",
@@ -147,7 +149,12 @@ class TextInjector:
             if field_info.get("pid") and current.get("pid") != field_info["pid"]:
                 return blocked("process_changed")
             focused = current.get("focused_hwnd")
-            if not original or focused == original:
+            if not original or focused == original or (browser and field_info.get("uia_id")):
+                if field_info.get("uia_id"):
+                    from injection.browser_target import matches
+
+                    if not matches(field_info):
+                        return blocked("browser_field_changed")
                 if attempt:
                     logger.info("paste_target_recovered", retries=attempt)
                 return True
@@ -169,6 +176,7 @@ class TextInjector:
             return False, "No text to inject"
         self.clipboard_restore_token += 1
         self.last_delivery_status = "failed"
+        self._edit_caret = None
         previous_clipboard = None
         succeeded = False
         try:
@@ -187,7 +195,12 @@ class TextInjector:
             if use_paste_shortcut and field_info and not field_info.get("is_secure"):
                 from injection.field_reader import text_for_insertion
 
-                text = text_for_insertion(field_info, text)
+                if field_info.get("uia_id"):
+                    from injection.browser_target import spaced
+
+                    text = spaced(field_info, text)
+                else:
+                    text = text_for_insertion(field_info, text)
             pyperclip.copy(text)
             self._pending_clipboard_sequence = self._clipboard_sequence()
             if len(text) > _MAX_INJECT_LENGTH:
@@ -208,6 +221,11 @@ class TextInjector:
                 if proc in {"winword.exe", "outlook.exe", "olk.exe", "whatsapp.exe"}
                 else 800
             )
+            browser_field = field_info.get("uia_id")
+            if browser_field:
+                from injection import browser_target
+
+                before = browser_target.value(field_info)
             # Existing user-held modifiers can turn Ctrl+V into a different command.
             if any(
                 ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000
@@ -222,28 +240,35 @@ class TextInjector:
             ):
                 return False, "Clipboard changed — copy your words from history"
             kind = (field_info.get("focused_class") or "").lower()
-            native = (
-                proc.lower() == "notepad.exe"
-                and field_info.get("focused_hwnd")
-                and (kind == "edit" or kind.startswith("richedit"))
+            native = field_info.get("focused_hwnd") and (
+                kind == "edit" or kind.startswith("richedit")
             )
             if native:
-                from injection.field_reader import paste_and_verify
+                from injection.field_reader import caret_position, paste_and_verify
 
                 if not paste_and_verify(field_info["focused_hwnd"], text):
                     logger.warning("insertion_unverified", correlation_id=correlation_id)
-                    return False, "Check Notepad before pasting again"
+                    return False, "Check the editor before pasting again"
+                self._edit_caret = caret_position(field_info["focused_hwnd"])
             elif not send_paste_once(ctypes.windll.user32):
                 return False, "Paste not confirmed — copied to clipboard"
+            verified = native or (
+                browser_field and browser_target.confirmed(field_info, before, text)
+            )
             succeeded = True
-            self.last_delivery_status = "confirmed" if native else "attempted"
+            self.last_delivery_status = "confirmed" if verified else "attempted"
             self._last_injected_text = text
             self._last_injected_field_info = field_info
             self._last_injected_hwnd = field_info["hwnd"]
             self._last_injected_correlation_id = correlation_id
-            if native:
+            if verified:
                 logger.info("insertion_confirmed", correlation_id=correlation_id, chars=len(text))
-                return True, "Verified in Notepad."
+                return (
+                    True,
+                    "Verified in Notepad."
+                    if proc.lower() == "notepad.exe"
+                    else "Insertion verified.",
+                )
             logger.info("paste_sent", correlation_id=correlation_id, chars=len(text))
             return True, "Text sent to the selected application."
         except Exception:
@@ -305,124 +330,35 @@ class TextInjector:
     def get_last_injected_text(self) -> str:
         return self._last_injected_text or ""
 
-    def _send_backspaces(self, count: int) -> tuple[bool, str]:
-        if count <= 0:
-            return False, "Nothing to delete"
-        if count > 2000:
-            return False, "Refusing to delete too much text at once"
-        try:
-            # Send Backspace events using native Windows keybd_event.
-            # WHY: Lightweight, synchronous keystroke simulation with zero hook conflicts.
-            VK_BACK = 0x08
-            KEYEVENTF_KEYUP = 0x0002
-            for _ in range(count):
-                ctypes.windll.user32.keybd_event(VK_BACK, 0, 0, 0)
-                time.sleep(0.002)
-                ctypes.windll.user32.keybd_event(VK_BACK, 0, KEYEVENTF_KEYUP, 0)
-                time.sleep(0.005)  # 5ms delay between backspaces for reliability
-            return True, f"Deleted {count} characters"
-        except Exception as e:
-            logger.error("backspace_injection_failed", error=str(e))
-            return False, f"Delete failed: {e}"
+    def _edit_last(self, replacement, correlation_id):
+        from injection.field_reader import caret_position, replace_verified_range
 
-    def scratch_that(self, correlation_id: str | None = None) -> tuple[bool, str]:
-        """Delete the last injected text by sending backspace N times."""
-        text = (self._last_injected_text or "").strip()
-        if not text:
-            return False, "No previous injection to scratch"
-        if correlation_id is not None and self._last_injected_correlation_id != correlation_id:
-            return False, "Scratch that is only allowed for the active recording session"
+        field = self._last_injected_field_info
+        caret = getattr(self, "_edit_caret", None)
+        if caret is None or not field or not self._destination_matches(field):
+            return False, "Voice editing needs the original verified editor."
+        hwnd = field["focused_hwnd"]
+        self._edit_caret = None
+        if not replace_verified_range(hwnd, caret, self._last_injected_text, replacement):
+            return False, "Check the editor. The text or cursor may have changed."
+        self._last_injected_text = replacement
+        self._last_injected_correlation_id = correlation_id
+        if replacement:
+            self._edit_caret = caret_position(hwnd)
+        return True, "Applied change command" if replacement else "Removed last dictation"
 
-        try:
-            current_hwnd = ctypes.windll.user32.GetForegroundWindow()
-        except Exception:
-            current_hwnd = None
-        if self._last_injected_hwnd is not None and current_hwnd != self._last_injected_hwnd:
-            return False, "Scratch that is only allowed in the original target window"
+    def scratch_that(self, correlation_id=None):
+        return self._edit_last("", correlation_id)
 
-        ok, msg = self._send_backspaces(len(text))
-        if ok:
-            self._last_injected_text = None
-            self._last_injected_hwnd = None
-            self._last_injected_correlation_id = None
-        return ok, msg
-
-    def replace_last_injected(
-        self, old: str, new: str, correlation_id: str | None = None
-    ) -> tuple[bool, str]:
-        """
-        Apply voice edit command: change X to Y on the last injected text.
-        Replaces first case-insensitive match, rewrites text in-place.
-        """
-        current = (self._last_injected_text or "").strip()
-        if not current:
-            return False, "No previous injection to edit"
-        if not old.strip():
-            return False, "Missing source text for change command"
-        if correlation_id is not None and self._last_injected_correlation_id != correlation_id:
-            return False, "Edit is only allowed for the active recording session"
-
+    def replace_last_injected(self, old, new, correlation_id=None):
+        current = self._last_injected_text or ""
+        if not old.strip() or not current:
+            return False, "Nothing to change"
         pattern = re.compile(re.escape(old.strip()), re.IGNORECASE)
-        if not pattern.search(current):
-            return False, f"Could not find '{old}' in last text"
-
-        rewritten = pattern.sub(new.strip(), current, count=1)
-
-        # SECURITY: only perform destructive replace if we can restore focus
-        # to the same window the last injection targeted. This prevents
-        # cross-window data loss when focus has moved.
-        last_hwnd = self._last_injected_hwnd
-        last_field = self._last_injected_field_info
-
-        if last_hwnd is None:
-            return False, "No reliable context for edit — please edit manually"
-
-        original = current
-        try:
-            # Attempt to restore focus to the original field if we have info.
-            restored = True
-            if last_field:
-                try:
-                    from injection.field_detector import restore_focus_and_click
-
-                    restored = restore_focus_and_click(last_field)
-                except Exception:
-                    restored = False
-
-            try:
-                current_hwnd = ctypes.windll.user32.GetForegroundWindow()
-            except Exception:
-                current_hwnd = None
-
-            if not restored or current_hwnd != last_hwnd:
-                return False, "Could not restore focus to original target — manual edit required"
-
-            ok, msg = self._send_backspaces(len(current))
-            if not ok:
-                return False, msg
-
-            try:
-                current_hwnd = ctypes.windll.user32.GetForegroundWindow()
-            except Exception:
-                current_hwnd = None
-            if current_hwnd != last_hwnd:
-                return False, "Target window changed during edit — manual edit required"
-
-            inject_ok, inject_msg = self.inject(
-                rewritten, correlation_id=correlation_id, field_info=last_field
-            )
-            if not inject_ok:
-                try:
-                    pyperclip.copy(original)
-                    self.inject(original, correlation_id=None, field_info=last_field)
-                except Exception:
-                    pass
-                return False, inject_msg
-
-            return True, "Applied change command"
-        except Exception as exc:
-            logger.exception("replace_last_injected_failed")
-            return False, f"Edit failed: {exc}"
+        rewritten, count = pattern.subn(lambda _: new.strip(), current, count=1)
+        if not count:
+            return False, "Could not find those words in the previous dictation"
+        return self._edit_last(rewritten, correlation_id)
 
     def get_undo_available(self) -> bool:
         """Check if undo is available."""

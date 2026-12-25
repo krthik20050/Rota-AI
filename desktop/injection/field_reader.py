@@ -288,3 +288,52 @@ def text_for_insertion(field: dict, text: str) -> str:
 
 # Expose standard plat field-reader alias used by hotkey_mixin.get_field_text()
 get_field_text = read_focused_field_text
+
+
+def caret_position(hwnd):
+    """Use the full UTF-16 offset. A selection is never a voice-edit target."""
+    import win32gui
+
+    try:
+        start, end = ctypes.c_uint(), ctypes.c_uint()
+        win32gui.SendMessageTimeout(
+            hwnd, 0xB0, ctypes.addressof(start), ctypes.addressof(end), 2, 100
+        )
+        return start.value if start.value == end.value else None
+    except Exception:
+        return None
+
+
+def replace_verified_range(hwnd, caret, previous, replacement):
+    """Replace only the exact suffix just dictated. One undoable native edit."""
+    import win32gui
+
+    if caret is None or caret > 500000 or not previous or caret_position(hwnd) != caret:
+        return False
+    try:
+
+        def query(message, w, param):
+            return win32gui.SendMessageTimeout(hwnd, message, w, param, 2, 100)[1]
+
+        rich = win32gui.GetClassName(hwnd).lower().startswith("richedit")
+
+        def units(value):
+            value = value.replace("\r\n", "\n").replace("\r", "\n")
+            if not rich:
+                value = value.replace("\n", "\r\n")
+            return value.encode("utf-16-le", "surrogatepass")
+
+        buf = ctypes.create_unicode_buffer(2 * caret + 2)
+        query(WM_GETTEXT, len(buf), ctypes.addressof(buf))
+        old = units(previous)
+        start = caret - len(old) // 2
+        if start < 0 or units(buf.value)[2 * start : 2 * caret] != old:
+            return False
+        if caret_position(hwnd) != caret or win32gui.GetWindowLong(hwnd, -16) & 0x820:
+            return False
+        query(0xB1, start, caret)  # EM_SETSEL
+        new = ctypes.create_unicode_buffer(replacement.replace("\r\n", "\n").replace("\n", "\r\n"))
+        query(0xC2, 1, ctypes.addressof(new))
+        return caret_position(hwnd) == start + len(units(replacement)) // 2
+    except Exception:
+        return False

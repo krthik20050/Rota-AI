@@ -1,5 +1,5 @@
 """
-Capture focused control at hotkey press and optionally restore click+focus before paste.
+Resolve a Windows editor once at hotkey press without moving the mouse.
 Windows-only best-effort — never raises.
 """
 
@@ -45,6 +45,7 @@ user32.GetGUIThreadInfo.argtypes = [ctypes.wintypes.DWORD, ctypes.POINTER(GUITHR
 user32.GetGUIThreadInfo.restype = ctypes.wintypes.BOOL
 user32.GetWindowTextW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
 user32.GetClassNameW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
+user32.IsWindowEnabled.argtypes = [ctypes.wintypes.HWND]
 user32.GetWindowLongW.argtypes = [ctypes.wintypes.HWND, ctypes.c_int]
 
 
@@ -187,6 +188,8 @@ def get_focused_field_info() -> dict[str, Any]:
             if class_name == "edit" or class_name.startswith("richedit"):
                 style = user32.GetWindowLongW(focused_hwnd, -16)
                 result["is_secure"] = bool(style & 0x20)
+                if style & 0x800 or not user32.IsWindowEnabled(focused_hwnd):
+                    result["is_text_field"] = False
 
             # Only mark as NOT a text field if we positively identify a non-text class
             if class_name and any(
@@ -229,118 +232,96 @@ def warn_no_text_field_banner(exe_name: str) -> None:
         pass
 
 
-# Win32 class names that ARE text inputs (for scanning)
-_TEXT_INPUT_CLASSES = frozenset(
-    {
-        "edit",
-        "richedit20w",
-        "richedit50w",
-        "richeditd2dpt",
-        "richedit20a",
-        "textbox",
-        "scintilla",
-        "tmemo",
-        "wxstc",
-        "chromium_renderwidgethost",
-        "mozillawindowclass",
-    }
-)
-
-# WINFUNCTYPE callback type for EnumChildWindows
-_WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+def _native_edit(name):
+    return name == "edit" or name.startswith("richedit")
 
 
-def scan_for_text_inputs(hwnd: int = 0) -> list[dict[str, Any]]:
-    """
-    Enumerate child windows of the active (or given) HWND and return all
-    visible text-input controls, sorted by area descending.
+def scan_for_text_inputs(hwnd):
+    """Count all visible native editors, even if one is protected or read-only."""
+    import win32gui
 
-    Returns list of dicts: {hwnd, class_name, rect, area}
-    """
-    if not hwnd:
-        hwnd = user32.GetForegroundWindow()
-    if not hwnd:
-        return []
+    found = []
 
-    found: list[dict[str, Any]] = []
-
-    def _cb(child_hwnd: int, _lparam: int) -> bool:
-        try:
-            # Skip invisible windows
-            if not user32.IsWindowVisible(child_hwnd):
-                return True
-
-            class_buf = ctypes.create_unicode_buffer(256)
-            user32.GetClassNameW(child_hwnd, class_buf, 256)
-            class_name = class_buf.value.lower()
-
-            is_text = (
-                class_name in _TEXT_INPUT_CLASSES
-                or "edit" in class_name
-                or "text" in class_name
-                or "input" in class_name
-                or "scintilla" in class_name
-            )
-            if not is_text:
-                return True
-
-            rect = ctypes.wintypes.RECT()
-            user32.GetWindowRect(child_hwnd, ctypes.byref(rect))
-            w = rect.right - rect.left
-            h = rect.bottom - rect.top
-            if w < 20 or h < 10:
-                return True
-
-            found.append(
-                {
-                    "hwnd": child_hwnd,
-                    "class_name": class_name,
-                    "rect": (rect.left, rect.top, rect.right, rect.bottom),
-                    "area": w * h,
-                }
-            )
-        except Exception:
-            pass
+    def visit(child, _):
+        name = win32gui.GetClassName(child).lower()
+        if _native_edit(name) and win32gui.IsWindowVisible(child):
+            found.append({"hwnd": child, "class_name": name})
         return True
 
-    cb = _WNDENUMPROC(_cb)
-    user32.EnumChildWindows(hwnd, cb, 0)
-
-    # Sort largest area first — the primary text field is usually the biggest
-    found.sort(key=lambda x: x["area"], reverse=True)
+    win32gui.EnumChildWindows(hwnd, visit, None)
     return found
 
 
-def focus_text_input(input_info: dict[str, Any]) -> bool:
-    """
-    Click into a found text input control to focus it for paste.
-    Returns True if focus was successfully set.
-    """
+def _focus_editor(parent, child, pid):
+    import win32api
+    import win32gui
+    import win32process
+
+    thread, owner = win32process.GetWindowThreadProcessId(child)
+    if owner != pid or not win32gui.IsChild(parent, child):
+        return
+    if not win32gui.IsWindowEnabled(child) or not win32gui.IsWindowVisible(child):
+        return
+    if not _native_edit(win32gui.GetClassName(child).lower()):
+        return
+    # ES_PASSWORD, ES_READONLY. Do not touch protected or read-only controls.
+    if win32gui.GetWindowLong(child, -16) & 0x820:
+        return
+    caller = win32api.GetCurrentThreadId()
+    if caller != thread:
+        win32process.AttachThreadInput(caller, thread, True)
     try:
-        child_hwnd = input_info.get("hwnd")
-        rect = input_info.get("rect")
-        if not child_hwnd or not rect:
-            return False
+        if win32gui.GetForegroundWindow() == parent:
+            win32gui.SetFocus(child)
+    finally:
+        if caller != thread:
+            win32process.AttachThreadInput(caller, thread, False)
 
-        # Bring the parent window to foreground first
-        parent = user32.GetAncestor(child_hwnd, 2)  # GA_ROOT = 2
-        if parent:
-            user32.SetForegroundWindow(parent)
-            time.sleep(0.02)
 
-        # Click the center of the text field
-        cx = (rect[0] + rect[2]) // 2
-        cy = (rect[1] + rect[3]) // 2
-        user32.SetCursorPos(cx, cy)
-        time.sleep(0.01)
-        user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
-        time.sleep(0.01)
-        user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
-        time.sleep(0.03)
+def capture_target():
+    """Recover only before recording. Never retarget a completed dictation."""
+    start = get_focused_field_info()
+    hwnd = start.get("hwnd")
+    if not hwnd or not start.get("pid") or start.get("is_secure"):
+        return start
+    kind = start.get("focused_class", "")
+    if start.get("exe_name") in {
+        "chrome.exe",
+        "msedge.exe",
+        "brave.exe",
+        "codex.exe",
+        "chatgpt.exe",
+        "slack.exe",
+        "discord.exe",
+    }:
+        from injection.browser_target import capture
 
-        # Verify focus landed on the right window
-        focused_hwnd = user32.GetForegroundWindow()
-        return bool(focused_hwnd)
-    except Exception as e:
-        logger.warning("focus_text_input_error", error=str(e))
-        return False
+        return capture(start)
+    if _native_edit(kind) or (start.get("is_text_field") and start.get("focused_hwnd") != hwnd):
+        return start
+    if start.get("exe_name") in _BROWSER_AND_ELECTRON or kind in {"#32768", "#32769"}:
+        return start
+    fallback = start
+    try:
+        inputs = scan_for_text_inputs(hwnd)
+        if not inputs:
+            return start
+        fallback = dict(start, is_text_field=False)
+        if len(inputs) != 1 or not _native_edit(inputs[0]["class_name"]):
+            return fallback
+        current = get_focused_field_info()
+        if any(current.get(k) != start.get(k) for k in ("hwnd", "pid", "focused_hwnd")):
+            return fallback
+        child = inputs[0]["hwnd"]
+        _focus_editor(hwnd, child, start["pid"])
+        result = get_focused_field_info()
+        if (
+            result.get("hwnd") == hwnd
+            and result.get("pid") == start["pid"]
+            and result.get("focused_hwnd") == child
+            and _native_edit(result.get("focused_class", ""))
+        ):
+            return result
+    except Exception:
+        logger.debug("editor_discovery_failed", exc_info=True)
+    return fallback

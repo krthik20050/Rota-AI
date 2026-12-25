@@ -41,7 +41,7 @@ class RecoveryMixin:
             self.main_window.home_page.set_notice(
                 "Recording recovery is unavailable. Check that Rota can write to its data folder."
             )
-        panel = self.main_window.home_page.recovery_panel
+        panel = self.main_window.history_page.recovery_panel
         panel.retry_requested.connect(self._retry_recovery)
         panel.delete_requested.connect(self._delete_recovery)
         self._refresh_recoveries()
@@ -51,7 +51,7 @@ class RecoveryMixin:
             return
         try:
             busy = self._processor_thread is not None and self._processor_thread.isRunning()
-            self.main_window.home_page.recovery_panel.set_entries(
+            self.main_window.history_page.set_recoveries(
                 self.recovery_store.list_entries(), busy=busy
             )
         except Exception:
@@ -144,7 +144,7 @@ class RecoveryMixin:
         self._clear_processor_refs(session_id)
         self.overlay.set_state(PillState.IDLE)
         self._refresh_recoveries()
-        self.show_toast("Recovered. Review and copy your words in Rota.")
+        self.show_toast("Recovered. Open Saved recordings in History to copy your words.")
 
     @Slot(str)
     def _delete_recovery(self, record_id):

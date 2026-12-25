@@ -54,7 +54,6 @@ _CURSOR_MARKER = "__CURSOR_MARKER__"
 _MAX_NEST_DEPTH = 3
 
 
-
 def _get_clipboard_text() -> str:
     """Read current clipboard text content. Never raises."""
     try:
@@ -81,7 +80,6 @@ def _get_clipboard_text() -> str:
         return ""
 
 
-
 def _levenshtein_distance(s1: str, s2: str) -> int:
     """Calculate the Levenshtein distance between two strings."""
     if len(s1) < len(s2):
@@ -100,7 +98,6 @@ def _levenshtein_distance(s1: str, s2: str) -> int:
         previous_row = current_row
 
     return previous_row[-1]
-
 
 
 def _fuzzy_match(spoken: str, trigger: str, threshold: float = 0.85) -> bool:
@@ -124,8 +121,9 @@ def _fuzzy_match(spoken: str, trigger: str, threshold: float = 0.85) -> bool:
     return similarity >= threshold
 
 
-
-def _resolve_variables(text: str, snippets_manager: "SnippetsManager | None" = None, _depth: int = 0) -> str:
+def _resolve_variables(
+    text: str, snippets_manager: "SnippetsManager | None" = None, _depth: int = 0
+) -> str:
     """
     Replace {{variable}} placeholders with their actual values.
 
@@ -248,11 +246,32 @@ class SnippetsManager:
         if not text:
             return None
 
+        # User-entered corrections are literal. Never fuzzy-match a name or
+        # run replacements a second time over already corrected words.
+        corrections = {
+            key.casefold(): self._snippets[key]
+            for key, category in self._categories.items()
+            if key
+            and key in self._snippets
+            and key not in self._disabled
+            and category.casefold() == "corrections"
+        }
+        corrected = False
+        if corrections:
+            keys = "|".join(map(re.escape, sorted(corrections, key=len, reverse=True)))
+            text, count = re.subn(
+                rf"(?<!\w)(?:{keys})(?!\w)",
+                lambda match: corrections.get(match[0].casefold(), match[0]),
+                text,
+                flags=re.I,
+            )
+            corrected = count > 0
+
         normalized = text.strip().lower()
 
         # Strategy 1: Exact match (fast path)
         for key, value in self._snippets.items():
-            if key in self._disabled:
+            if key in self._disabled or key.casefold() in corrections:
                 continue
             if normalized == key.lower():
                 logger.info("snippet_expanded trigger=%s method=exact", key)
@@ -260,7 +279,7 @@ class SnippetsManager:
 
         # Strategy 2: Fuzzy match (handles speech recognition errors)
         for key, value in self._snippets.items():
-            if key in self._disabled:
+            if key in self._disabled or key.casefold() in corrections:
                 continue
             if _fuzzy_match(normalized, key.lower()):
                 logger.info("snippet_expanded trigger=%s method=fuzzy", key)
@@ -268,7 +287,13 @@ class SnippetsManager:
 
         # Strategy 3: Inline expansion within a larger sentence (Wispr Flow parity)
         sorted_triggers = sorted(
-            (k for k in self._snippets if k not in self._disabled), key=len, reverse=True
+            (
+                k
+                for k in self._snippets
+                if k not in self._disabled and k.casefold() not in corrections
+            ),
+            key=len,
+            reverse=True,
         )
         expanded_text = text
         expanded_any = False
@@ -286,7 +311,7 @@ class SnippetsManager:
                 expanded_any = True
                 logger.info("snippet_expanded_inline trigger=%s", key)
 
-        if expanded_any:
+        if expanded_any or corrected:
             return expanded_text
 
         return None
@@ -316,7 +341,9 @@ class SnippetsManager:
         elif key in self._categories:
             del self._categories[key]
         self._save()
-        logger.info("snippet_saved trigger=%s len=%d category=%s", key, len(value), category or "none")
+        logger.info(
+            "snippet_saved trigger=%s len=%d category=%s", key, len(value), category or "none"
+        )
         return True, "Snippet saved"
 
     def delete(self, key: str) -> bool:
@@ -392,7 +419,8 @@ class SnippetsManager:
     def get_snippets_by_category(self, category: str) -> dict[str, str]:
         """Return {trigger: expansion} for all snippets in a category."""
         return {
-            k: v for k, v in self._snippets.items()
+            k: v
+            for k, v in self._snippets.items()
             if self._categories.get(k, "Uncategorized") == category
         }
 

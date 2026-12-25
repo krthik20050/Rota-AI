@@ -85,18 +85,24 @@ jobs:
       - name: Bundle the verified English speech model
         shell: pwsh
         run: |
-          $dir = Join-Path $env:RUNNER_TEMP "base.en"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $base = "https://huggingface.co/Systran/faster-whisper-base.en/resolve/3d3d5dee26484f91867d81cb899cfcf72b96be6c"
-          foreach ($record in Get-Content scripts/base.en.sha256) {
-            $expected, $name = $record.Split("  ", [StringSplitOptions]::RemoveEmptyEntries)
-            $path = Join-Path $dir $name
-            curl.exe -fsSL --retry 4 "$base/$name" -o $path
-            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $path).Hash -ne $expected) {
-              throw "Missing or corrupt speech model file $name"
+          $models = @(
+            @{name="base.en"; ref="3d3d5dee26484f91867d81cb899cfcf72b96be6c"; variable="ROTA_BASE_EN_DIR"},
+            @{name="base"; ref="ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"; variable="ROTA_BASE_DIR"}
+          )
+          foreach ($model in $models) {
+            $dir = Join-Path $env:RUNNER_TEMP $model.name
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $base = "https://huggingface.co/Systran/faster-whisper-$($model.name)/resolve/$($model.ref)"
+            foreach ($record in Get-Content "scripts/$($model.name).sha256") {
+              $expected, $name = $record.Split("  ", [StringSplitOptions]::RemoveEmptyEntries)
+              $path = Join-Path $dir $name
+              curl.exe -fsSL --retry 4 "$base/$name" -o $path
+              if ($LASTEXITCODE -ne 0 -or (Get-FileHash $path).Hash -ne $expected) {
+                throw "Missing or corrupt speech model file $name"
+              }
             }
+            "$($model.variable)=$dir" >> $env:GITHUB_ENV
           }
-          "ROTA_BASE_EN_DIR=$dir" >> $env:GITHUB_ENV
 
       - name: Build RotaAI.exe
         shell: pwsh
@@ -107,7 +113,7 @@ jobs:
           Get-ChildItem $env:GITHUB_WORKSPACE -Filter "*.spec"
           python -m PyInstaller $specPath --clean --noconfirm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path "dist/RotaAI/_internal/models/base.en/model.bin")) {
+          if (!(Test-Path "dist/RotaAI/_internal/models/base.en/model.bin") -or !(Test-Path "dist/RotaAI/_internal/models/base/model.bin")) {
             throw "Offline speech model missing from Windows package"
           }
 

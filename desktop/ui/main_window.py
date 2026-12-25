@@ -5,21 +5,22 @@ from __future__ import annotations
 import sys
 
 import structlog
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QStackedWidget,
-    QStyle,
     QVBoxLayout,
     QWidget,
 )
 
-from ui.components.hub import navigation_icon
+from ui.components.hub import action_icon, navigation_icon, rota_mark
+from ui.components.landscape import HelpPage
 from ui.overlay.animation_utils import (
     apply_dwm_transparency,
     clear_window_region,
@@ -116,6 +117,9 @@ class MainWindow(QWidget):
     # UI construction
     # ══════════════════════════════════════════════════════════════
     def _init_ui(self):
+        from ui.styles.tokens import desktop_palette
+
+        self.setPalette(desktop_palette(self.palette()))
         self.setStyleSheet(ROTA_QSS)
 
         self.root_layout = QVBoxLayout(self)
@@ -126,27 +130,30 @@ class MainWindow(QWidget):
         self.container = QFrame()
         self.container.setObjectName("MainContainer")
 
-        container_v = QVBoxLayout(self.container)
+        container_v = QHBoxLayout(self.container)
         container_v.setContentsMargins(0, 0, 0, 0)
         container_v.setSpacing(0)
-        container_v.addWidget(self._build_titlebar())
+        container_v.addWidget(self._build_sidebar())
 
-        content = QHBoxLayout()
+        content = QVBoxLayout()
         content.setContentsMargins(0, 0, 0, 0)
         content.setSpacing(0)
-        content.addWidget(self._build_sidebar())
+        content.addWidget(self._build_titlebar())
 
         self.content_stack = QStackedWidget()
+        self.content_stack.setObjectName("Pages")
         self.home_page = HomePage(
             self.history_manager, self.ai_processor, self._config, parent=self
         )
         self.insights_page = InsightsPage(self._config, self.history_manager, parent=self)
         self.history_page = HistoryPage(self.history_manager, self.ai_processor, self._config, self)
+        self.home_page.dictionary_requested.connect(lambda: self._select_page("dictionary"))
         self.home_page.settings_requested.connect(lambda: self._select_page("settings"))
         self.home_page.history_requested.connect(lambda: self._select_page("history"))
         self.home_page.start_requested.connect(self.on_start_clicked)
         self.home_page.stop_requested.connect(self.on_stop_clicked)
         self.history_page.changed.connect(self.home_page.refresh_history)
+        self.history_page.changed.connect(self.insights_page.refresh_comparison)
         self.dictionary_page = DictionaryPage(self.personal_dict, parent=self)
         self.snippets_page = SnippetsPage(self.snippets_manager, parent=self)
         self.settings_page = SettingsPage(
@@ -156,7 +163,9 @@ class MainWindow(QWidget):
             parent=self,
         )
 
+        self.help_page = HelpPage(self._config)
         self.page_indexes = {
+            "help": self.content_stack.addWidget(self.help_page),
             "home": self.content_stack.addWidget(self.home_page),
             "history": self.content_stack.addWidget(self.history_page),
             "insights": self.content_stack.addWidget(self.insights_page),
@@ -183,35 +192,46 @@ class MainWindow(QWidget):
     def _build_titlebar(self) -> QFrame:
         bar = QFrame()
         bar.setObjectName("TitleBar")
-        bar.setFixedHeight(42)
+        bar.setFixedHeight(48)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(18, 0, 10, 0)
-        lay.setSpacing(0)
-        title = QLabel("Rota   /   Dictation")
-        title.setObjectName("ShortcutHint")
-        lay.addWidget(title)
+        lay.setContentsMargins(22, 0, 8, 0)
+        self.dot = QLabel("●")
+        self.dot.setStyleSheet("color:#b8ad99")
+        lay.addWidget(self.dot)
+        self._status_pill = QLabel("Checking readiness…")
+        self._status_pill.setObjectName("StatusPill")
+        lay.addWidget(self._status_pill)
         lay.addStretch()
+        self.search = QLineEdit()
+        self.search.setObjectName("HubSearch")
+        self.search.setClearButtonEnabled(True)
+        self.search.addAction(navigation_icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.setPlaceholderText("Search…")
+        self.search.setAccessibleName("Search dictations, dictionary or snippets")
+        self.search.setFixedWidth(220)
+        self.search.returnPressed.connect(self._search_history)
+        self.search.textChanged.connect(self._filter_page)
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=self.search.setFocus)
+        lay.addWidget(self.search)
+        lay.addSpacing(12)
 
-        for _char, obj_name, callback in [
-            ("─", "WinBtn", self.showMinimized),
-            ("□", "MaxBtn", self._toggle_maximize),
-            ("✕", "CloseBtn", self.hide),
+        lay.setSpacing(4)
+        for obj_name, callback in [
+            ("WinBtn", self.showMinimized),
+            ("MaxBtn", self._toggle_maximize),
+            ("CloseBtn", self.hide),
         ]:
             btn = QPushButton()
-            standard = {
-                "WinBtn": QStyle.StandardPixmap.SP_TitleBarMinButton,
-                "MaxBtn": QStyle.StandardPixmap.SP_TitleBarMaxButton,
-                "CloseBtn": QStyle.StandardPixmap.SP_TitleBarCloseButton,
-            }[obj_name]
-            btn.setIcon(self.style().standardIcon(standard))
+            btn.setIcon(action_icon(obj_name))
+            btn.setIconSize(QSize(20, 20))
             btn.setObjectName(obj_name)
-            btn.setFixedSize(30, 30)
+            btn.setFixedSize(40, 32)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(callback)
             btn.setAccessibleName(
                 {
                     "WinBtn": "Minimize Rota",
-                    "MaxBtn": "Maximize or restore Rota",
+                    "MaxBtn": "Maximize Rota",
                     "CloseBtn": "Hide Rota to tray",
                 }[obj_name]
             )
@@ -231,9 +251,9 @@ class MainWindow(QWidget):
             self.container.setStyleSheet("")
             self.showNormal()
             # showNormal triggers resizeEvent → timer → _update_window_region re-applies clip
-            self._max_btn.setIcon(
-                self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMaxButton)
-            )
+            self._max_btn.setIcon(action_icon("MaxBtn"))
+            self._max_btn.setAccessibleName("Maximize Rota")
+            self._max_btn.setToolTip("Maximize Rota")
         else:
             self._is_maximized = True
             # Remove the SetWindowRgn clip so window fills the screen edge-to-edge
@@ -248,9 +268,9 @@ class MainWindow(QWidget):
                 f" border-radius: 0px; border: none; }}"
             )
             self.showMaximized()
-            self._max_btn.setIcon(
-                self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarNormalButton)
-            )
+            self._max_btn.setIcon(action_icon("RestoreBtn"))
+            self._max_btn.setAccessibleName("Restore Rota")
+            self._max_btn.setToolTip("Restore Rota")
 
     # ══════════════════════════════════════════════════════════════
     # Sidebar
@@ -260,21 +280,18 @@ class MainWindow(QWidget):
         sidebar.setObjectName("Sidebar")
         sidebar.setFixedWidth(SIDEBAR_W)
         lay = QVBoxLayout(sidebar)
-        lay.setContentsMargins(18, 20, 18, 22)
+        lay.setContentsMargins(10, 18, 10, 20)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(14, 0, 0, 28)
+        mark = QLabel()
+        mark.setObjectName("RotaMark")
+        mark.setPixmap(rota_mark())
+        brand.addWidget(mark)
+        title = QLabel("Rota")
+        title.setObjectName("Wordmark")
+        brand.addWidget(title, 1)
+        lay.addLayout(brand)
         lay.setSpacing(4)
-
-        brand = QLabel("Rota")
-        brand.setObjectName("Brand")
-        lay.addWidget(brand)
-
-        self._status_pill = QLabel("Checking readiness…")
-        self._status_pill.setObjectName("StatusPill")
-        lay.addWidget(self._status_pill)
-        lay.addSpacing(28)
-
-        group = QLabel("LIBRARY")
-        group.setObjectName("NavGroup")
-        lay.addWidget(group)
         for key, title in [
             ("home", "Home"),
             ("history", "History"),
@@ -282,8 +299,11 @@ class MainWindow(QWidget):
             ("snippets", "Snippets"),
             ("insights", "Insights"),
         ]:
-            btn = QPushButton(title)
+            btn = QPushButton()
+            btn.setText("   " + title)
+            btn.setToolTip(title)
             btn.setIcon(navigation_icon(key))
+            btn.setIconSize(QSize(20, 20))
             btn.setObjectName("NavBtn")
             btn.setCheckable(True)
             btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -295,7 +315,9 @@ class MainWindow(QWidget):
 
         lay.addStretch()
 
-        settings_btn = QPushButton("Settings")
+        settings_btn = QPushButton("   Settings")
+        settings_btn.setToolTip("Settings")
+        settings_btn.setIconSize(QSize(20, 20))
         settings_btn.setIcon(navigation_icon("settings"))
         settings_btn.setObjectName("SettingsNavBtn")
         settings_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -305,8 +327,14 @@ class MainWindow(QWidget):
         settings_btn.clicked.connect(lambda: self._select_page("settings"))
         lay.addWidget(settings_btn)
         self.nav_buttons["settings"] = settings_btn
-        help_btn = QPushButton("Help and shortcuts")
-        help_btn.setObjectName("TextButton")
+        help_btn = QPushButton("   Help")
+        help_btn.setCheckable(True)
+        help_btn.setIcon(navigation_icon("help"))
+        help_btn.setIconSize(QSize(20, 20))
+        self.nav_buttons["help"] = help_btn
+        help_btn.setToolTip("Help and shortcuts")
+        help_btn.setAccessibleName("Help and shortcuts")
+        help_btn.setObjectName("NavBtn")
         help_btn.clicked.connect(self._show_help)
         lay.addWidget(help_btn)
 
@@ -316,6 +344,8 @@ class MainWindow(QWidget):
     # Navigation
     # ══════════════════════════════════════════════════════════════
     def _select_page(self, key: str):
+        if self.content_stack.currentIndex() != self.page_indexes[key]:
+            self.search.clear()
         if key == "settings":
             # Remember where we came from so Back goes to the right page
             self._previous_page = self._previous_page or "home"
@@ -338,13 +368,24 @@ class MainWindow(QWidget):
             self.home_page.refresh_history()
 
     def _show_help(self):
-        from PySide6.QtWidgets import QMessageBox
+        self._select_page("help")
 
-        QMessageBox.information(
-            self,
-            "Using Rota",
-            "Place your cursor in another app and use your configured shortcut.\n\nHold mode: hold to speak, release to finish.\nHands-free mode: press to start, press again to finish.\nEscape cancels an active dictation.\n\nCtrl+1–5 switches Hub pages. Ctrl+, opens Settings.\nClose hides the Hub; Quit Rota in the tray exits.\n\nIf text doesn't appear, open History and copy your transcript.",
-        )
+    def _filter_page(self, query):
+        page = self.content_stack.currentWidget()
+        if page is self.dictionary_page:
+            page._dict_search_input.setText(query)
+        elif page is self.snippets_page:
+            page._search_box.setText(query)
+        elif page is self.history_page:
+            page.search.setText(query)
+
+    def _search_history(self):
+        if self.content_stack.currentWidget() in (self.dictionary_page, self.snippets_page):
+            return
+        query = self.search.text()
+        self._select_page("history")
+        self.search.setText(query)
+        self._filter_page(query)
 
     def _animate_insights_entry(self):
         self.insights_page.animate_entry()
@@ -377,7 +418,10 @@ class MainWindow(QWidget):
     # ══════════════════════════════════════════════════════════════
     def refresh_history(self, highlight_latest: bool = False):
         self.home_page.refresh_history(highlight_latest)
-        self.history_page.refresh()
+        if self.insights_page.isVisible():
+            self.insights_page.refresh_comparison()
+        if self.history_page.isVisible():
+            self.history_page.refresh()
 
     def update_state(self, state: str, session_id=None):
         self.state_value = state
@@ -388,13 +432,13 @@ class MainWindow(QWidget):
             ),
             "LISTENING": ("Listening · Esc to cancel", CLR_ACCENT),
             "PROCESSING": ("Processing · microphone off", CLR_WARNING),
-            "SUCCESS": ("Text inserted", CLR_ACCENT),
+            "SUCCESS": ("Done", CLR_ACCENT),
             "ERROR": ("Needs attention", CLR_ERROR),
         }
-        text, color = states.get(state, ("● Ready", CLR_ACCENT))
+        text, color = states.get(state, ("Ready", CLR_ACCENT))
         self._status_pill.setText(text)
         self._status_pill.setStyleSheet(
-            "color: #99EBD6; font-size: 12px; font-weight: 600; background: transparent;"
+            f"color: {color}; font-size: 13px; font-weight: 500; background: transparent;"
         )
         self.home_page.update_status(text, color)
 
@@ -432,17 +476,14 @@ class MainWindow(QWidget):
         font = QFont(fam)
         font.setPixelSize(sz)
         patched_qss = ROTA_QSS.replace("'Segoe UI'", f"'{fam}'").replace(
-            "font-size: 14px", f"font-size: {sz}px"
+            "font-size: 15px", f"font-size: {sz}px", 1
         )
 
         if scope == "app":
             QApplication.instance().setFont(font)
-            # Clear + re-set stylesheet to force Qt to re-evaluate font inheritance
-            self.setStyleSheet("")
             self.setStyleSheet(patched_qss)
         elif scope == "main_window":
             self.setFont(font)
-            self.setStyleSheet("")
             self.setStyleSheet(patched_qss)
         elif scope == "history":
             self.home_page.set_history_font(font)
@@ -477,6 +518,7 @@ class MainWindow(QWidget):
         ready = "ready" in msg.lower() and not any(
             word in msg.lower() for word in ("loading", "unavailable", "failed", "not ready")
         )
+        self.dot.setStyleSheet("color:#95ce63" if ready else "color:#f8c979")
         self._recording_ready = ready
         if self.state_value == "IDLE":
             self._status_pill.setText("Ready" if ready else "Setup needed")
@@ -536,6 +578,8 @@ class MainWindow(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self.history_page.isVisible():
+            self.history_page.refresh()
         # Defer window effects so the native HWND is fully mapped
         QTimer.singleShot(0, self._apply_window_effects)
 

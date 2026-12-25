@@ -42,6 +42,8 @@ class PersonalDictionary:
             os.makedirs(appdata_dir, exist_ok=True)
             dict_path = os.path.join(appdata_dir, "personal_dictionary.json")
         self._path = dict_path
+        self._details_path = str(dict_path) + ".details"
+        self.details = {}
         self._terms: dict[str, int] = {}  # term → usage count
         self._load()
 
@@ -54,16 +56,38 @@ class PersonalDictionary:
                 logger.warning("personal_dict_load_failed", path=self._path)
                 self._terms = {}
 
+        try:
+            with open(self._details_path, encoding="utf8") as f:
+                data = json.load(f)
+                self.details = {
+                    k: v for k, v in data.items() if k in self._terms and isinstance(v, dict)
+                }
+        except (OSError, ValueError, AttributeError):
+            self.details = {}
+
     def _save(self):
         try:
             with open(self._path, "w", encoding="utf-8") as f:
                 json.dump(self._terms, f, indent=2, ensure_ascii=False)
+            with open(self._details_path, "w", encoding="utf8") as f:
+                json.dump(self.details, f, ensure_ascii=False)
         except Exception:
             logger.warning("personal_dict_save_failed", path=self._path)
 
     def get_terms(self) -> list[str]:
         """Return all learned terms, sorted by usage frequency."""
         return sorted(self._terms.keys(), key=lambda t: self._terms[t], reverse=True)
+
+    def recognition_terms(self) -> list[str]:
+        """Short English spelling hints. Skip one-offs, URLs and identifiers."""
+        counts = self.all_terms()
+        return [
+            term
+            for term in sorted(counts, key=counts.get, reverse=True)
+            if counts[term] >= 3
+            and len(term) <= 24
+            and re.fullmatch(r"[A-Za-z]{2,}(?:[ -][A-Za-z]{2,}){0,2}", term)
+        ][:8]
 
     def learn_from_text(self, text: str):
         """
@@ -329,34 +353,36 @@ class PersonalDictionary:
                 new_terms.add(word)
 
         if new_terms:
-            changed = False
+            from datetime import date
+
             for term in new_terms:
+                if term not in self._terms:
+                    self.details[term] = {"source": "Learned"}
+                self.details.setdefault(term, {})["last"] = date.today().isoformat()
                 if term in self._terms:
                     self._terms[term] += 1
                 else:
                     self._terms[term] = 1
-                    changed = True
             # Cap at 500 entries: prune least-used single-occurrence terms first
             if len(self._terms) > 500:
                 singles = [t for t, c in self._terms.items() if c == 1]
                 for t in singles[: max(0, len(self._terms) - 500)]:
                     del self._terms[t]
-                changed = True
-            if changed:
-                self._save()
-                logger.debug(
-                    "personal_dict_updated", new_terms=len(new_terms), total=len(self._terms)
-                )
+                    self.details.pop(t, None)
+            self._save()
+            logger.debug("personal_dict_updated", new_terms=len(new_terms), total=len(self._terms))
 
     def add_term(self, term: str):
         """Manually add a term to the dictionary."""
         term = term.strip()
         if term:
+            self.details.setdefault(term, {})["source"] = "Added by you"
             self._terms[term] = self._terms.get(term, 0) + 10  # Manual adds get high weight
             self._save()
 
     def remove_term(self, term: str):
         """Remove a term from the dictionary."""
+        self.details.pop(term, None)
         self._terms.pop(term, None)
         self._save()
 

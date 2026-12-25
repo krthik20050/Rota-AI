@@ -161,3 +161,9 @@ dist-desktop-fix/
 .test-artifacts/
 
 dist-redesign/
+
+!desktop/assets/desk.jpg
+!desktop/assets/ridge.jpg
+!desktop/assets/seasons.jpg
+!docs/rota-concepts/*.jpg
+!docs/rota-concepts/edition-a/*.jpg

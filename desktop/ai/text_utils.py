@@ -160,6 +160,13 @@ _LIST_INTRO_RE = re.compile(
 )
 
 
+_REQUEST_LIST_RE = re.compile(
+    r"^([^.!?\n]*?\b(?:please (?:pack|buy|bring)|(?:i|we) need to (?:pack|buy|bring)|"
+    r"(?:shopping|packing|grocery) list includes))\s+([^.!?\n]+)\.?$",
+    re.I,
+)
+
+
 def _format_explicit_list(text: str) -> str:
     """Format clear enumerations without inventing items from an introduction."""
     lines = [line.rstrip() for line in text.splitlines()]
@@ -188,8 +195,15 @@ def _format_explicit_list(text: str) -> str:
                     cleaned += "."
                 formatted.append(f"{idx}. {cleaned[:1].upper()}{cleaned[1:]}")
             return "\n".join(formatted)
-    match = _LIST_INTRO_RE.fullmatch(text)
+    # Recognize a list at the beginning without swallowing a follow-up request.
+    match = _LIST_INTRO_RE.fullmatch(text) or _REQUEST_LIST_RE.fullmatch(text)
     if not match:
+        for gap in list(re.finditer(r"(?<=\.) +(?=[A-Z])", text))[:2]:
+            prefix = text[: gap.start()]
+            if _LIST_INTRO_RE.fullmatch(prefix) or _REQUEST_LIST_RE.fullmatch(prefix):
+                formatted = _format_explicit_list(prefix)
+                if formatted != prefix:
+                    return formatted + "\n\n" + text[gap.end() :]
         return text
     intro, body = match.groups()
     # Only split a conjunction at the final item boundary. Keep compound
@@ -203,6 +217,15 @@ def _format_explicit_list(text: str) -> str:
         items[-1:] = re.split(r"\s+and\s+", items[-1], flags=re.I)
     if len(items) < 3:
         return text
+    if re.search(r"\b(?:bring|pack)\s*$", intro, re.I):
+        shared = re.search(
+            r"\s+((?:to|for) the (?:meeting|workshop|trip|event)(?: tomorrow| today| tonight)?)$",
+            items[-1],
+            re.I,
+        )
+        if shared:
+            intro = intro.strip() + " the following " + shared[1]
+            items[-1] = items[-1][: shared.start()]
     return intro.strip() + ":\n" + "\n".join("• " + item.strip() for item in items)
 
 
@@ -222,7 +245,7 @@ def _paragraphs(text: str) -> str:
             return block
         breaks = []
         start = 0
-        for gap in re.finditer(r'(?<=[.!?]) +(?=[A-Z0-9"“])', block):
+        for gap in re.finditer(r'(?<=[.!?।]) +(?=[A-Z0-9"“\u0900-\u0dff])', block):
             if re.search(
                 r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|[A-Z]|e\.g|i\.e)\.$",
                 block[max(0, gap.start() - 8) : gap.start()],
@@ -245,6 +268,48 @@ def _paragraphs(text: str) -> str:
     return "\n".join(split_block(line) for line in text.split("\n"))
 
 
+def format_dictation(text: str, category: str = "other") -> str:
+    """Add structure at explicit boundaries. Keep existing lists and code intact."""
+    if category == "terminal" or not text or "```" in text:
+        return text
+    if category == "email":
+        text = re.sub(
+            r"^((?:Hi|Hello|Dear|Hey) [\w'’-]+,) +(\w)",
+            lambda m: m[1] + "\n\n" + m[2].upper(),
+            text,
+            count=1,
+            flags=re.I,
+        )
+        text = re.sub(
+            r"(?<=[.!?]) +(Thanks|Thank you|Regards|Best regards), +([\w'’-]+(?: [\w'’-]+)?)$",
+            r"\n\n\1,\n\2",
+            text,
+            flags=re.I,
+        )
+
+    def layout(line):
+        if not line or re.match(r"^\s*(?:[•*-]|\d+[.)])\s", line):
+            return line
+        sentences = re.split(
+            r"(?<=[.!?]) +(?=(?:Please (?:buy|pack|bring)|(?:I|We) need to (?:buy|pack|bring)|(?:My |The )?(?:shopping|grocery|packing) list)\b)",
+            line,
+            flags=re.I,
+        )
+        if len(sentences) == 1:
+            return _format_explicit_list(line)
+        chunks = [_format_explicit_list(sentences[0])]
+        for sentence in sentences[1:]:
+            head, gap, tail = sentence.partition(". ")
+            formatted = _format_explicit_list(head + ("." if gap else ""))
+            if "• " in formatted:
+                chunks.append(formatted + ("\n\n" + tail if tail else ""))
+            else:
+                chunks.append(_format_explicit_list(sentence))
+        return "\n\n".join(chunks)
+
+    return _paragraphs("\n".join(layout(line) for line in text.split("\n")))
+
+
 def _is_too_different(candidate: str, original: str) -> bool:
     """
     Detect true AI hallucinations — only reject if the output is clearly wrong.
@@ -265,6 +330,22 @@ def _is_too_different(candidate: str, original: str) -> bool:
     """
     if not candidate or not original:
         return False
+
+    # Reject translations or summaries that erase a substantial passage.
+    for script in (
+        r"[\u0900-\u097f]",
+        r"[\u0980-\u09ff]",
+        r"[\u0a00-\u0a7f]",
+        r"[\u0a80-\u0aff]",
+        r"[\u0b80-\u0bff]",
+        r"[\u0c00-\u0c7f]",
+        r"[\u0c80-\u0cff]",
+        r"[\u0d00-\u0d7f]",
+    ):
+        if len(re.findall(script, original)) >= 6 and not re.search(script, candidate):
+            return True
+    if len(original.split()) >= 60 and len(candidate.split()) < len(original.split()) * 0.55:
+        return True
 
     candidate_words = set(re.findall(r"[A-Za-z0-9]+", candidate.lower()))
     original_words = set(re.findall(r"[A-Za-z0-9]+", original.lower()))
@@ -304,12 +385,12 @@ def _rule_based_clean(text: str) -> str:
     if not text:
         return text
 
-    sentences = re.split(r"(?<=[.!?])\s+", text)
+    sentences = re.split(r"(?<=[.!?]) +", text)
     sentences = [s[:1].upper() + s[1:] if s else s for s in sentences]
     text = " ".join(sentences)
     text = text[:1].upper() + text[1:]
 
-    if len(text.split()) > 3 and text[-1] not in ".!?":
+    if len(text.split()) > 3 and text[-1] not in ".!?।؟。！？":
         text += "."
 
     return text
@@ -354,6 +435,14 @@ without summarizing. Preserve line breaks. Return only the cleaned dictation."""
         else _BASE_SYSTEM_PROMPT
     ]
 
+    parts.append(
+        "Keep each language and script as spoken, including switches within a sentence. "
+        "Do not translate or transliterate. Preserve Indian names, lakh, crore, rupees and local date conventions."
+    )
+    if getattr(app_context, "speech_language", "") == "en-IN":
+        parts.append(
+            "Use Indian English spelling and Indian digit grouping for rupee amounts. Preserve names exactly."
+        )
     # Inject app context rules
     if app_context is not None:
         category = getattr(app_context, "category", "other") or "other"

@@ -190,3 +190,48 @@ def test_edge_different_renderer_stays_blocked(delivery, monkeypatch):
     assert not ok and injector.last_target_issue == "control_changed"
     user32.SendInput.assert_not_called()
     assert clipboard["text"] == "Keep this private"
+
+
+def test_browser_same_renderer_different_field(delivery, monkeypatch):
+    injector, user32, clipboard = delivery
+    field = dict(hwnd=10, exe_name="chrome.exe", uia_id=(3, 5))
+    monkeypatch.setattr("injection.browser_target.spaced", lambda field, text: text)
+    monkeypatch.setattr("injection.browser_target.matches", lambda field: False)
+    assert not injector.inject("Reschedule the ferry.", field_info=field)[0]
+    user32.SendInput.assert_not_called()
+    assert clipboard["text"] == "Reschedule the ferry."
+
+
+def test_browser_readback_confirms_without_replay(delivery, monkeypatch):
+    injector, user32, _ = delivery
+    field = dict(hwnd=10, exe_name="msedge.exe", uia_id=(2, 8))
+    monkeypatch.setattr("injection.browser_target.spaced", lambda field, text: text)
+    monkeypatch.setattr("injection.browser_target.matches", lambda field: True)
+    values = iter(["hello", "hello world"])
+    monkeypatch.setattr("injection.browser_target.value", lambda field: next(values))
+    assert injector.inject("world", field_info=field)[0]
+    assert injector.last_delivery_status == "confirmed"
+    assert user32.SendInput.call_count == 1
+
+
+def test_voice_edit_new_recording_requires_verified_range(delivery, monkeypatch):
+    injector, user32, _ = delivery
+    field = dict(hwnd=10, focused_hwnd=11, focused_class="edit", is_text_field=True)
+    monkeypatch.setattr(injector, "_destination_matches", lambda field: True)
+    monkeypatch.setattr("injection.field_reader.paste_and_verify", lambda *_: True)
+    monkeypatch.setattr("injection.field_reader.caret_position", lambda hwnd: 14)
+    edit = Mock(return_value=True)
+    monkeypatch.setattr("injection.field_reader.replace_verified_range", edit)
+    assert injector.inject("Call on Monday", "first", field)[0]
+    assert injector.replace_last_injected("Monday", "Friday", "second")[0]
+    edit.assert_called_once_with(11, 14, "Call on Monday", "Call on Friday")
+    edit.return_value = False
+    assert not injector.scratch_that("third")[0]
+    user32.keybd_event.assert_not_called()
+
+
+def test_unverified_paste_cannot_be_undone_by_voice(delivery):
+    injector, user32, _ = delivery
+    assert injector.inject("leave intact", "first", {"hwnd": 10})[0]
+    assert not injector.scratch_that("first")[0]
+    user32.keybd_event.assert_not_called()

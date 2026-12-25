@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import threading
 import time
+from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
@@ -65,41 +66,50 @@ def spring_bounce(t: float) -> float:
 # ── Haptic feedback ──────────────────────────────────────────────────────────
 
 
+SAMPLE_RATE = 44100
+_NOTES = {
+    "start": (329.63, 493.88, 0.26, 0.047),
+    "stop": (493.88, 329.63, 0.25, 0.04),
+    "done": (392.0, 493.88, 0.20, 0.027),
+    "error": (293.66, 220.0, 0.32, 0.042),
+}
+_play_lock = threading.Lock()
+
+
+@lru_cache(maxsize=4)
+def _cue(sound_type):
+    """Overlapping soft notes with gradual attacks and tails that reach silence."""
+    import numpy as np
+
+    first, second, duration, level = _NOTES[sound_type]
+    t = np.linspace(0, duration, round(duration * SAMPLE_RATE))
+
+    def note(freq, delay):
+        elapsed = np.maximum(t - delay, 0)
+        attack = np.sin(np.minimum(elapsed / 0.035, 1) * np.pi / 2) ** 2
+        decay = np.cos(elapsed / (duration - delay) * np.pi / 2) ** 3
+        phase = 2 * np.pi * freq * elapsed
+        return attack * decay * (np.sin(phase) + 0.09 * np.sin(2 * phase))
+
+    return (level * (0.65 * note(first, 0) + 0.55 * note(second, 0.052))).astype(np.float32)
+
+
 def play_haptic(sound_type: str) -> None:
-    """Soft sine-wave tones via sounddevice (non-blocking)."""
+    """Keep playback off the UI thread and avoid cutting a ringing note short."""
+    if sound_type not in _NOTES:
+        return
 
     def _play():
+        if not _play_lock.acquire(blocking=False):
+            return
         try:
-            import numpy as np
             import sounddevice as sd
 
-            sr = 22050
-            vol = 0.08
-
-            def _tone(freq: float, dur: float, fade_k: float = 30.0) -> np.ndarray:
-                t = np.linspace(0.0, dur, int(sr * dur), endpoint=False)
-                envelope = np.exp(-t * fade_k)
-                return (np.sin(2.0 * np.pi * freq * t) * envelope * vol).astype(np.float32)
-
-            if sound_type == "start":
-                wave = _tone(880.0, 0.04, fade_k=35.0)
-            elif sound_type == "stop":
-                # Immediate cue on recording stop — descending two-tone
-                t1 = _tone(1319.0, 0.04, fade_k=40.0)
-                gap = np.zeros(int(sr * 0.025), dtype=np.float32)
-                t2 = _tone(1047.0, 0.05, fade_k=35.0)
-                wave = np.concatenate([t1, gap, t2])
-            elif sound_type == "done":
-                # Short soft confirmation chime on injection done
-                wave = _tone(1100.0, 0.035, fade_k=45.0)
-            elif sound_type == "error":
-                wave = _tone(440.0, 0.05, fade_k=25.0)
-            else:
-                return
-
-            sd.play(wave, sr, blocking=False)
+            sd.play(_cue(sound_type), SAMPLE_RATE, blocking=True)
         except Exception:
             pass
+        finally:
+            _play_lock.release()
 
     threading.Thread(target=_play, daemon=True).start()
 

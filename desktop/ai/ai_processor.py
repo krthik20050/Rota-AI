@@ -40,12 +40,11 @@ from ai.rate_limiter import (
 from ai.style_profile import StyleProfile
 from ai.text_utils import (
     _build_dynamic_prompt,
-    _format_explicit_list,
     _is_too_different,
-    _paragraphs,
     _preprocess_spoken_punctuation,
     _rule_based_clean,
     _sanitize_llm_output,
+    format_dictation,
 )
 
 _DEFAULT_URLOPEN = urllib.request.urlopen
@@ -213,7 +212,11 @@ class AIProcessor:
 
         def fallback():
             cleaned = _rule_based_clean(text)
-            return _paragraphs(_format_explicit_list(cleaned)) if format_prose else cleaned
+            return (
+                format_dictation(cleaned, getattr(app_context, "category", "other"))
+                if format_prose
+                else cleaned
+            )
 
         # SECURITY: Reject overly long inputs
         if len(text) > _MAX_TRANSCRIPT_LENGTH:
@@ -299,20 +302,20 @@ class AIProcessor:
                 return fallback()
 
             # Resolve unambiguous enumerations locally before paying for another request.
-            if mode == "clean":
-                result = _format_explicit_list(result)
-            if mode == "clean" and should_run_structure_pass(result):
+            if format_prose:
+                result = format_dictation(result, getattr(app_context, "category", "other"))
+            if format_prose and should_run_structure_pass(result):
                 try:
                     structured = self._run_structure_pass(
                         result, correlation_id, ai_provider=provider
                     )
-                    if structured:
-                        result = _format_explicit_list(structured)
+                    if structured and not _is_too_different(structured, text):
+                        result = format_dictation(
+                            structured, getattr(app_context, "category", "other")
+                        )
                 except Exception:
                     logger.error("structure_pass_failed", cid=correlation_id, exc_info=True)
 
-            if format_prose:
-                result = _paragraphs(result)
             self.last_learnable_result = result
             if not persist_learning:
                 return result

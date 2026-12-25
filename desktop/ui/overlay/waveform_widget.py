@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 class WaveformWidget(QWidget):
     """Fixed-size waveform with asymmetric rise/fall smoothing."""
 
-    BAR_COUNT = 13
+    BAR_COUNT = 15
     BAR_W = 2
     BAR_GAP = 2
     MIN_H = 2.0
@@ -60,8 +60,9 @@ class WaveformWidget(QWidget):
             self._timer.start(33)
 
     def stop(self) -> None:
-        if self._timer.isActive():
-            self._timer.stop()
+        self._timer.stop()
+        self._audio_level = 0.0
+        self._targets.fill(self.MIN_H)
         self._display.fill(self.MIN_H)
         self.update()
 
@@ -70,9 +71,11 @@ class WaveformWidget(QWidget):
         self.update()
 
     def _tick(self) -> None:
-        if not self.isVisible() and self._bar_opacity <= 0.01:
+        if not self.isVisible() or self._bar_opacity <= 0.01:
             return
 
+        if np.max(np.abs(self._targets - self._display)) < 0.03:
+            return
         np.greater(self._targets, self._display, out=self._rising)
         np.subtract(self._targets, self._display, out=self._delta)
         np.multiply(self._rising, self.RISE - self.FALL, out=self._speed)
@@ -95,7 +98,7 @@ class WaveformWidget(QWidget):
             cy = self.height() / 2.0
             for i, amplitude in enumerate(self._display):
                 h = self.MIN_H + (amplitude - self.MIN_H) * self._taper[i]
-                painter.setBrush(QColor(150 + 7 * i, 232 - 5 * i, 255))
+                painter.setBrush(QColor("#79EAB9"))
                 x = i * (self.BAR_W + self.BAR_GAP)
                 y = cy - h / 2.0
                 painter.drawRoundedRect(QRectF(x, y, self.BAR_W, float(h)), 1.5, 1.5)

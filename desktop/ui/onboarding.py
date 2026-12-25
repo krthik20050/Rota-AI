@@ -63,14 +63,14 @@ class OnboardingDialog(QDialog):
         self._container.setObjectName("OBContainer")
         layout = QVBoxLayout(self._container)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(24)
+        layout.setSpacing(16)
         progress = QHBoxLayout()
-        progress.addWidget(label("ROTA", "Brand"))
+        progress.addWidget(label("Rota.ai", "Brand"))
         progress.addStretch()
         self._dots = []
         for _ in range(4):
             dot = QFrame()
-            dot.setFixedSize(8, 8)
+            dot.setFixedSize(34, 6)
             self._dots.append(dot)
             progress.addWidget(dot)
         layout.addLayout(progress)
@@ -91,6 +91,7 @@ class OnboardingDialog(QDialog):
             self._stack.addWidget(scroll)
         layout.addWidget(self._stack, 1)
         self._save_status = label("", "FieldHint")
+        self._save_status.setVisible(False)
         layout.addWidget(self._save_status)
         footer = QHBoxLayout()
         self._skip_btn = button("Set up later", self._skip)
@@ -111,9 +112,11 @@ class OnboardingDialog(QDialog):
             for key, value in values.items():
                 self._config.set(key, value)
             self._config.save()
+            self._save_status.hide()
             self._save_status.setText("")
             return True
         except Exception:
+            self._save_status.show()
             self._save_status.setText(
                 "Could not save setup progress. Check that Rota can write its configuration."
             )
@@ -133,12 +136,14 @@ class OnboardingDialog(QDialog):
             return False
         value = sequence.toString(QKeySequence.SequenceFormat.PortableText).lower()
         value = value.replace("cmd", "meta")
-        if "," in value or value in {"esc", "escape", "tab", "enter", "return", "space"}:
+        if "," in value or value in {"esc", "escape", "enter", "return", "space"}:
             self._hotkey_status.setText(
                 "Use a function key or a combination with Ctrl, Alt, or Shift."
             )
             return False
-        return self._persist({"hotkey": value})
+        return self._persist(
+            {"hotkey": value, "speech_language": self.language_combo.currentData()}
+        )
 
     def _show_step(self, idx):
         idx = max(0, min(3, int(idx)))
@@ -152,7 +157,7 @@ class OnboardingDialog(QDialog):
         self._skip_btn.setVisible(True)
         self._next_btn.setText("Finish setup" if idx == self._READY else "Continue")
         for i, dot in enumerate(self._dots):
-            dot.setObjectName("DotActive" if i == idx else "DotInactive")
+            dot.setObjectName("DotActive" if i <= idx else "DotInactive")
             dot.style().unpolish(dot)
             dot.style().polish(dot)
         self._persist({"onboarding_step": idx})
@@ -180,6 +185,7 @@ class OnboardingDialog(QDialog):
 
     def _update_ready(self):
         shortcut = self._hotkey_edit.keySequence().toString(QKeySequence.SequenceFormat.NativeText)
+        self._ready_language.setText(f"Spoken language: {self.language_combo.currentText()}")
         self._ready_shortcut.setText(f"Shortcut: {shortcut}")
         self._ready_audio.setText(
             "Microphone: input detected in test"

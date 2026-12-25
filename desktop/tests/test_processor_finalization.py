@@ -310,3 +310,106 @@ def test_streaming_disabled_preserves_one_call_through_pauses():
     worker.run()
     assert results and not errors
     transcriber.transcribe_array_with_backend.assert_called_once()
+
+
+def test_cleanup_timeout_delivers_local_list():
+    ai = Mock()
+    ai.process_text.side_effect = TimeoutError("late")
+    worker, transcriber, results, errors = make_worker([np.full(16000, 0.1)], ai=ai)
+    worker.session.writing_mode = "clean"
+    transcriber.transcribe_array_with_backend.return_value = (
+        "For the weekend trip, please pack a rain jacket, two water bottles, and the train tickets.",
+        "local",
+    )
+    worker.run()
+    assert not errors
+    assert results[0][1].count("• ") == 3
+    assert results[0][6]
+
+
+def test_local_list_followed_by_request():
+    from ai.text_utils import _format_explicit_list
+
+    text = "I need to buy these things for my sister. A scarf, earrings, and a diary. Can you help?"
+    assert _format_explicit_list(text) == (
+        "I need to buy these things for my sister:\n• A scarf\n• earrings\n• a diary\n\nCan you help?"
+    )
+    assert _format_explicit_list("Please buy rice and beans.") == "Please buy rice and beans."
+    assert (
+        _format_explicit_list("We walked, talked, and laughed.")
+        == "We walked, talked, and laughed."
+    )
+
+
+def test_stream_cleanup_only_reuses_exact_finished_prefix():
+    from concurrent.futures import Future
+
+    from ai.live_cleanup import LiveCleanup
+
+    text = "The west wing will reopen after the final inspection. We have replaced the lights and repainted the hall. Several boxes still need to be moved from the entrance. The doors should stay locked until the safety team arrives. Make sure the new signs are easy to see from the main road. Call the caretaker for the key to the storage room."
+    text = text.strip()
+    done = Future()
+    done.set_result(text)
+    preview = LiveCleanup(Mock(), "groq", None)
+    preview.close()
+    preview.pool = Mock()
+    preview.pool.submit.return_value = done
+    preview.offer("Could you")
+    preview.pool.submit.assert_not_called()
+    preview.offer(text)
+    preview.offer(text + " The crew is ready.")
+    preview.pool.submit.assert_called_once()
+    assert preview.split(text + " Are the doors locked?") == (text, "Are the doors locked?")
+    assert preview.split("Correction. " + text) == ("", "Correction. " + text)
+    preview.close()
+
+
+def test_stream_preview_never_waits_for_network():
+    from concurrent.futures import Future
+
+    from ai.live_cleanup import LiveCleanup
+
+    preview = LiveCleanup(Mock(), "gemini", None)
+    preview.pending = Future()
+    preview.prefix = "The windows are open."
+    assert preview.split(preview.prefix) == ("", preview.prefix)
+    preview.close()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_long_dictation_only_rewrites_unfinished_tail_when_opted_in(monkeypatch, enabled):
+    from concurrent.futures import Future
+
+    from ai import live_cleanup
+    from audio.live_segments import LiveSegments
+
+    first = (
+        "The team finished the landing page and updated all the screenshots before lunch. "
+        "We still have to check the download links on each platform before the launch. "
+        "Please ask someone who has never installed the app to try the setup wizard. "
+        "I want to know whether the microphone check is clear and whether the keyboard shortcut is easy to find."
+    )
+    tail = "can you send the results tonight"
+    ai = Mock()
+    ai._backend_for.return_value = "gemini"
+    ai.process_text.side_effect = lambda text, **_: text.replace(
+        tail, "Can you send the results tonight?"
+    )
+    worker, transcriber, results, errors = make_worker([np.ones(16000)], ai=ai)
+    transcriber.transcribe_array_with_backend.return_value = (first + " " + tail, "local")
+    worker.session.live_cleanup_enabled = enabled
+    worker.session.writing_mode = "clean"
+    worker.session.ai_provider = "gemini"
+    monkeypatch.setattr(LiveSegments, "feed", lambda self, *_: self.on_progress(first))
+    done = Future()
+    done.set_result(first)
+    pool = Mock()
+    pool.submit.return_value = done
+    monkeypatch.setattr(live_cleanup, "ThreadPoolExecutor", lambda **kw: pool)
+    worker.run()
+    assert not errors
+    assert pool.submit.call_count == int(enabled)
+    assert ai.process_text.call_args.args[0] == (tail if enabled else first + " " + tail)
+    assert (
+        results[0][1] == first + ("\n\n" if enabled else " ") + "Can you send the results tonight?"
+    )

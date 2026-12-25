@@ -17,6 +17,10 @@ from ui.main_window import MainWindow
 
 
 def run_desktop_smoke() -> int:
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        from injection.browser_target import _client
+
+        _client()  # Verify packaged COM bindings without reading a user's active field.
     app = QApplication.instance() or QApplication([])
     app.setQuitOnLastWindowClosed(False)
     errors = []

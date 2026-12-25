@@ -44,10 +44,8 @@ class _SettingsCompletion(QObject):
 def build_recording_section(dlg, parent):
     """Recording section: hotkey, mode, model, quality, threads, live feedback."""
 
-    dlg._add_section(parent, "Recording", "Configure how Rota captures your voice")
-
     form = QFormLayout()
-    form.setSpacing(16)
+    form.setSpacing(8)
     form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
     form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
 
@@ -63,40 +61,114 @@ def build_recording_section(dlg, parent):
     dlg.hotkey_display = QLabel(_hotkey_display_name(current_hk))
     dlg.hotkey_display.setObjectName("HotkeyPill")
     dlg.hotkey_display.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    dlg.hotkey_display.setFixedHeight(40)
-    hk_row.addWidget(dlg.hotkey_display, 1)
+    dlg.hotkey_display.setMinimumHeight(36)
+    dlg.hotkey_display.setMinimumWidth(96)
+    hk_row.addWidget(dlg.hotkey_display)
 
-    dlg.hotkey_record_btn = QPushButton(" Record New Hotkey")
+    import sys
+
+    if sys.platform == "win32":
+
+        def use_left_alt():
+            dlg.pending_hotkey = "alt_l"
+            dlg.hotkey_display.setText("Left Alt")
+            dlg.hotkey_mode_combo.setCurrentIndex(dlg.hotkey_mode_combo.findData("toggle"))
+            dlg.activation_shortcut_label.setText("Left Alt")
+            dlg.hotkey_status.setText(
+                "Save to apply. Tap Left Alt to start or stop. Alt+Tab stays available."
+            )
+            dlg.hotkey_status.show()
+
+        preset = QPushButton("Use Left Alt")
+        preset.setMinimumHeight(36)
+        preset.clicked.connect(use_left_alt)
+        hk_row.addWidget(preset)
+
+        def use_middle_click():
+            dlg.pending_hotkey = "mouse_middle"
+            dlg.hotkey_display.setText("Middle click")
+            dlg.activation_shortcut_label.setText("Middle click")
+            dlg.hotkey_mode_combo.setCurrentIndex(dlg.hotkey_mode_combo.findData("toggle"))
+            dlg.hotkey_status.setText(
+                "Replaces normal middle-click actions while Rota is running. Scrolling still works."
+            )
+            dlg.hotkey_status.setWordWrap(True)
+            dlg.hotkey_status.show()
+
+        middle = QPushButton("Use middle click")
+        middle.setMinimumHeight(36)
+        middle.clicked.connect(use_middle_click)
+        hk_row.addWidget(middle)
+
+    dlg.hotkey_record_btn = QPushButton("Record shortcut")
     dlg.hotkey_record_btn.setObjectName("RecordHotkeyBtn")
     dlg.hotkey_record_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    dlg.hotkey_record_btn.setFixedHeight(40)
+    dlg.hotkey_record_btn.setMinimumHeight(36)
     dlg.hotkey_record_btn.clicked.connect(lambda: _start_settings_hotkey_capture(dlg))
     hk_row.addWidget(dlg.hotkey_record_btn)
+    if sys.platform == "win32":
+        change = QPushButton("Change")
+        change.setObjectName("Plain")
+        change.setCheckable(True)
+        for control in (preset, middle, dlg.hotkey_record_btn):
+            control.hide()
+            change.toggled.connect(control.setVisible)
+        hk_row.insertWidget(1, change)
+    hk_row.addStretch()
 
     form.addRow(
-        dlg._field_label("Global Hotkey", "Press the button to record a new key combination."),
+        dlg._field_label("Dictation shortcut"),
         hk_row_w,
     )
 
     dlg.hotkey_status = QLabel("")
     dlg.hotkey_status.setObjectName("FieldHint")
     dlg.hotkey_status.setVisible(False)
-    form.addRow("", dlg.hotkey_status)
+    form.addRow(dlg.hotkey_status)
 
     dlg.hotkey_mode_combo = NonScrollComboBox()
-    dlg.hotkey_mode_combo.add_option("Hold to Record", "hold", recommended=True)
-    dlg.hotkey_mode_combo.add_option("Toggle Mode", "toggle")
-    form.addRow(
-        dlg._field_label(
-            "Recording Mode", "Hold: record while held. Toggle: press once to start, again to stop."
-        ),
-        dlg.hotkey_mode_combo,
-    )
+    dlg.hotkey_mode_combo.add_option("Hold to record", "hold")
+    dlg.hotkey_mode_combo.add_option("Tap to start and stop", "toggle", recommended=True)
+    modes = QWidget()
+    mode_row = QHBoxLayout(modes)
+    mode_row.setContentsMargins(0, 0, 0, 0)
+    mode_row.setSpacing(0)
+    dlg.hotkey_mode_combo.setParent(modes)
+    dlg.hotkey_mode_combo.hide()
+    for text, value in [("Tap to toggle", "toggle"), ("Hold to talk", "hold")]:
+        option = QPushButton(text)
+        option.setObjectName("Mode")
+        option.setCheckable(True)
+        option.setAutoExclusive(True)
+        option.setChecked(value == dlg.hotkey_mode_combo.currentData())
+        option.clicked.connect(
+            lambda _, v=value: dlg.hotkey_mode_combo.setCurrentIndex(
+                dlg.hotkey_mode_combo.findData(v)
+            )
+        )
+        dlg.hotkey_mode_combo.currentIndexChanged.connect(
+            lambda _, b=option, v=value: b.setChecked(v == dlg.hotkey_mode_combo.currentData())
+        )
+        mode_row.addWidget(option)
+    mode_row.addStretch()
+    form.addRow(dlg._field_label("Recording mode"), modes)
 
-    dlg.live_feedback_check = QCheckBox("Transcribe during pauses while recording")
+    from audio.languages import LANGUAGES
+
+    dlg.speech_language_combo = NonScrollComboBox()
+    dlg.speech_language_combo.setAccessibleName("Spoken language")
+    for code, name in LANGUAGES.items():
+        dlg.speech_language_combo.add_option(name, code)
+    dlg.speech_language_combo.setMaximumWidth(300)
+    form.addRow(dlg._field_label("Spoken language"), dlg.speech_language_combo)
+    dlg.live_feedback_check = QCheckBox("Transcribe during pauses")
+    dlg.live_feedback_check.setObjectName("PauseSwitch")
+    dlg.language_hint = QLabel()
+    dlg.language_hint.setObjectName("FieldHint")
+    dlg.language_hint.setWordWrap(True)
+
     form.addRow(dlg.live_feedback_check)
-    # Keep persisted bindings compatible until live previews are available again.
-    dlg.live_feedback_check.hide()
+
     dlg._add_form_section(parent, form)
 
     dlg.advanced_recording_button = QPushButton("Advanced transcription settings")
@@ -105,7 +177,8 @@ def build_recording_section(dlg, parent):
     parent.addWidget(dlg.advanced_recording_button)
     dlg.advanced_recording_panel = QWidget()
     form = QFormLayout(dlg.advanced_recording_panel)
-    form.setSpacing(16)
+    form.addRow(dlg.language_hint)
+    form.setSpacing(8)
     form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
     note = QLabel(
         "These controls tune local transcription. Cloud transcription uses its provider's model."
@@ -131,6 +204,21 @@ def build_recording_section(dlg, parent):
         dlg.model_size_combo,
     )
 
+    def update_language_hint():
+        from audio.languages import compatible_model
+
+        lang = dlg.speech_language_combo.currentData()
+        model = compatible_model(dlg.model_size_combo.currentData(), lang)
+        note = f"Local model: {model}."
+        if lang in {"ml", "ta"}:
+            note += " Experimental. Cloud transcription uses Whisper Large V3. Check spellings before sending."
+        elif lang == "en-IN":
+            note += " Indian English spelling and local names. Check unfamiliar names."
+        dlg.language_hint.setText(note)
+
+    dlg.model_size_combo.currentIndexChanged.connect(update_language_hint)
+    dlg.speech_language_combo.currentIndexChanged.connect(update_language_hint)
+    update_language_hint()
     dlg.quality_combo = NonScrollComboBox()
     dlg.quality_combo.add_option("High Accuracy (uses beam search)", "high")
     dlg.quality_combo.add_option("Balanced", "balanced", recommended=True)
@@ -196,7 +284,7 @@ def build_api_keys_section(dlg, parent):
     )
 
     key_form = QFormLayout()
-    key_form.setSpacing(16)
+    key_form.setSpacing(8)
     key_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
     key_form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
 
@@ -214,7 +302,7 @@ def build_api_keys_section(dlg, parent):
     dlg.gemini_test_btn = QPushButton("Test")
     dlg.gemini_test_btn.setObjectName("TestKeyBtn")
     dlg.gemini_test_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    dlg.gemini_test_btn.setFixedWidth(60)
+    dlg.gemini_test_btn.setMinimumWidth(76)
     dlg.gemini_test_btn.clicked.connect(lambda: _test_api_key_thread(dlg, "gemini"))
     gem_lay.addWidget(dlg.gemini_test_btn)
 
@@ -229,7 +317,7 @@ def build_api_keys_section(dlg, parent):
     dlg.gemini_key_status = QLabel("")
     dlg.gemini_key_status.setObjectName("FieldHint")
     dlg.gemini_key_status.setVisible(False)
-    key_form.addRow("", dlg.gemini_key_status)
+    key_form.addRow(dlg.gemini_key_status)
 
     # --- Groq row: input + Test button ---
     groq_row = QWidget()
@@ -245,7 +333,7 @@ def build_api_keys_section(dlg, parent):
     dlg.groq_test_btn = QPushButton("Test")
     dlg.groq_test_btn.setObjectName("TestKeyBtn")
     dlg.groq_test_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    dlg.groq_test_btn.setFixedWidth(60)
+    dlg.groq_test_btn.setMinimumWidth(76)
     dlg.groq_test_btn.clicked.connect(lambda: _test_api_key_thread(dlg, "groq"))
     groq_lay.addWidget(dlg.groq_test_btn)
 
@@ -260,7 +348,7 @@ def build_api_keys_section(dlg, parent):
     dlg.groq_key_status = QLabel("")
     dlg.groq_key_status.setObjectName("FieldHint")
     dlg.groq_key_status.setVisible(False)
-    key_form.addRow("", dlg.groq_key_status)
+    key_form.addRow(dlg.groq_key_status)
 
     dlg._add_form_section(parent, key_form)
 
@@ -315,7 +403,7 @@ def build_formatting_section(dlg, parent):
     )
 
     ai_form = QFormLayout()
-    ai_form.setSpacing(16)
+    ai_form.setSpacing(8)
     ai_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
     ai_form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
 
@@ -328,6 +416,22 @@ def build_formatting_section(dlg, parent):
         dlg.ai_enabled_check,
     )
 
+    dlg.spelling_check = QCheckBox("Use cloud spelling hints")
+    ai_form.addRow(
+        dlg._field_label(
+            "English spelling",
+            "Include up to eight dictionary terms, possibly names, with English audio sent to Groq. Local English recognition uses hints automatically with AI enabled.",
+        ),
+        dlg.spelling_check,
+    )
+    dlg.live_cleanup_check = QCheckBox("Start cleanup while speaking")
+    ai_form.addRow(
+        dlg._field_label(
+            "Early cleanup (beta)",
+            "In Clean mode with live transcription, send one completed phrase to your cloud provider before release. May use an extra request, even if cancelled.",
+        ),
+        dlg.live_cleanup_check,
+    )
     dlg.ai_provider_combo = NonScrollComboBox()
     dlg.ai_provider_combo.add_option("Auto (Groq → Gemini fallback)", "auto", recommended=True)
     dlg.ai_provider_combo.add_option("Gemini Cloud LLM (best quality)", "gemini")
@@ -388,7 +492,7 @@ def build_system_section(dlg, parent):
         "Check your microphone and practice dictation using the setup assistant.",
     )
     form = QFormLayout()
-    form.setSpacing(16)
+    form.setSpacing(8)
     import sys
 
     platform_hint = (
@@ -415,7 +519,7 @@ def build_text_formatting_section(dlg, parent):
     )
 
     ai_writing_form = QFormLayout()
-    ai_writing_form.setSpacing(16)
+    ai_writing_form.setSpacing(8)
     ai_writing_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
     ai_writing_form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
 
@@ -471,7 +575,7 @@ def build_audio_section(dlg, parent):
     dlg._add_section(parent, "Audio", "Configure audio processing and noise handling")
 
     audio_form = QFormLayout()
-    audio_form.setSpacing(16)
+    audio_form.setSpacing(8)
     audio_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
     audio_form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
 
@@ -590,7 +694,7 @@ def build_per_app_section(dlg, parent):
     dlg._add_section(parent, "Per-App Overrides", "Customize settings for specific applications")
 
     per_app_form = QFormLayout()
-    per_app_form.setSpacing(16)
+    per_app_form.setSpacing(8)
     per_app_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
     per_app_form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
 
@@ -658,7 +762,7 @@ def build_appearance_section(dlg, parent):
     dlg._add_section(parent, "Appearance", "Choose font and where it applies")
 
     font_form = QFormLayout()
-    font_form.setSpacing(16)
+    font_form.setSpacing(8)
     font_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
     font_form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
 
@@ -727,10 +831,12 @@ def build_appearance_section(dlg, parent):
         ),
         dlg.reduced_motion_check,
     )
-    dlg.show_rota_bar_check = QCheckBox("Show the floating Rota Bar")
-    dlg.show_rota_bar_check.setChecked(True)
+    dlg.show_rota_bar_check = QCheckBox("Show the logo when idle")
+    dlg.show_rota_bar_check.setChecked(False)
     font_form.addRow(
-        dlg._field_label("Rota Bar", "Keep recording status visible outside the Hub."),
+        dlg._field_label(
+            "Rota Bar", "Turn off to show the bar only during dictation and its result."
+        ),
         dlg.show_rota_bar_check,
     )
     dlg._add_form_section(parent, font_form)
@@ -743,7 +849,13 @@ def _hotkey_display_name(hotkey_str: str) -> str:
     parts = hotkey_str.lower().split("+")
     display_parts = []
     for p in parts:
-        if p in ("ctrl", "shift", "alt", "meta"):
+        if p == "mouse_middle":
+            display_parts.append("Middle click")
+        elif p in {"alt_l", "alt_r"}:
+            display_parts.append("Left Alt" if p == "alt_l" else "Right Alt")
+        elif p in {"ctrl_l", "ctrl_r"}:
+            display_parts.append("Left Ctrl" if p == "ctrl_l" else "Right Ctrl")
+        elif p in ("ctrl", "shift", "alt", "meta"):
             display_parts.append(p.capitalize())
         elif p.startswith("f") and p[1:].isdigit():
             display_parts.append(p.upper())
@@ -768,15 +880,16 @@ def _start_settings_hotkey_capture(dlg):
             dlg.hotkey_status.setText(f"Error: {error}")
             dlg.hotkey_status.setObjectName("StatusError")
         elif hotkey:
-            dlg.config.set("hotkey", hotkey)
+            dlg.pending_hotkey = hotkey
+            dlg.activation_shortcut_label.setText(_hotkey_display_name(hotkey))
             dlg.hotkey_display.setText(_hotkey_display_name(hotkey))
-            dlg.hotkey_status.setText(f"Hotkey set to: {_hotkey_display_name(hotkey)}")
+            dlg.hotkey_status.setText(f"Save to apply {_hotkey_display_name(hotkey)}")
             dlg.hotkey_status.setObjectName("StatusOk")
         else:
             dlg.hotkey_status.setText("Cancelled.")
             dlg.hotkey_status.setObjectName("FieldHint")
         dlg.hotkey_record_btn.setEnabled(True)
-        dlg.hotkey_record_btn.setText("Record New Hotkey")
+        dlg.hotkey_record_btn.setText("Record shortcut")
 
     completion = _SettingsCompletion(dlg, _done)
 

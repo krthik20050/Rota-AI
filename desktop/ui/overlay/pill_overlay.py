@@ -39,7 +39,7 @@ class PillOverlay(QWidget):
         PillState.DONE: 64,
         PillState.ERROR: 110,
     }
-    BG_COLOR = QColor("#151727")
+    BG_COLOR = QColor("#111416")
     TEXT_COLOR = QColor("#FAFAFF")
     DONE_TEXT_COLOR = QColor("#A8D6C0")
     ERROR_TEXT_COLOR = QColor("#F2C29C")
@@ -287,7 +287,7 @@ class PillOverlay(QWidget):
             return
         if self._state == PillState.IDLE:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#B8ACFF"))
+            painter.setBrush(QColor("#79EAB9"))
             for i, height in enumerate((4, 8, 14, 9, 5)):
                 painter.drawRoundedRect(
                     self.width() // 2 + (i - 2) * 5 - 1,
@@ -302,7 +302,7 @@ class PillOverlay(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             for i in range(3):
                 active = self._reduced_motion or self._ellipsis_frames[self._ellipsis_index] == i
-                painter.setBrush(QColor("#D7CFFF" if active else "#716B91"))
+                painter.setBrush(QColor("#79EAB9" if active else "#53645D"))
                 painter.drawEllipse(
                     QPointF(self.width() / 2 + 8 * (i - 1), self.height() / 2), 2, 2
                 )

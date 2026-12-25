@@ -201,6 +201,7 @@ class InferenceProcess:
         return {
             "constructor": dict(
                 model_size=transcriber._model_size,
+                speech_language=getattr(transcriber, "speech_language", "en"),
                 device=transcriber._device,
                 compute_type=transcriber._compute_type,
                 cpu_threads=transcriber._cpu_threads,
@@ -245,7 +246,9 @@ class InferenceProcess:
         settings = self._ai_settings(ai)
         profile = ai._get_style_profile()
         payload = (text, kwargs, dict(ai.personal_dict._terms), profile.to_prompt_injection())
-        result, learnable = self.call("ai", settings, payload, check_cancelled)
+        # Leave enough time to deliver the transcript before the outer watchdog.
+        budget = min(18.0, 5.0 + len(text.split()) / 30)
+        result, learnable = self.call("ai", settings, payload, check_cancelled, timeout=budget)
         check_cancelled()
         ai.last_learnable_result = learnable
         logger.info("cleanup_result accepted_model_output=%s", learnable is not None)

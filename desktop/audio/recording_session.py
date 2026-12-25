@@ -25,6 +25,7 @@ class RecordingSession:
     ai_cleaned: bool = False
     app_context: Any | None = None  # AppContext captured at recording start
     stop_event: threading.Event = field(default_factory=threading.Event)
+    live_cleanup_enabled: bool = False
     writing_mode: str | None = None
     ai_provider: str | None = None
     stop_requested_at: float | None = None  # time.perf_counter(), not wall-clock time
