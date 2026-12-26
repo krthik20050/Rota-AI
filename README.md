@@ -62,6 +62,7 @@ If you are a student like I am, I hope this inspires you to build things too. Yo
 6. [Repository Structure](#repository-structure)
 7. [How Close Are We to Wispr Flow?](#how-close-are-we-to-wispr-flow)
 8. [Supported Models](#supported-models)
+   - [Evaluation](#evaluation)
 9. [FAQ](#faq)
 10. [Known Issues](#known-issues)
 11. [Contributing](#contributing)
@@ -596,6 +597,28 @@ I am working on closing these gaps. But I would rather be honest about where thi
 | Gemini 2.5 Gemini 2.5 Flash | Google | Undisclosed | 1M | Generous |
 | Gemini 2.5 Flash Lite | Google | Undisclosed | 1M | Generous |
 | Any local GGUF model | Ollama | Varies | Varies | Unlimited |
+
+---
+
+## Evaluation
+
+**Preliminary synthetic speech smoke test (2026-12-27).** Evaluated the local transcription path at [`acfc3f6`](https://github.com/krthik20050/Rota-AI/tree/acfc3f628fa19102331adfa5c2d5e02c113477c5): multilingual faster-whisper base, CPU int8, 4 threads, auto-language, warm model/VAD, Linux AMD EPYC 7763. Nine synthetic WAV fixtures (Flite English and Google Translate TTS Hindi/Malayalam/mixed speech), three repeat decodes per fixture. Exact match ignores punctuation/case/whitespace, not script. Timings include waveform preprocessing, VAD and ASR only.
+
+| Fixture | Match (of 3 repeats) | Median backend time (ms) |
+|---|---:|---:|
+| Malayalam | 0 | 1729.2 |
+| Hindi | 0 | 1761.5 |
+| English | 3 | 1932.7 |
+| Hindi-English | 0 | 1629.4 |
+| Malayalam-English | 0 | 2013.2 |
+| English + seeded 10 dB SNR noise | 0 | 2012.1 |
+| English + 350 ms mid-sentence silence | 3 | 1613.1 |
+| English, 1.45× speed | 3 | 2325.4 |
+| English, 0.70× speed | 3 | 1535.7 |
+
+The Indic/mixed fixtures produced wrong-script, transliteration or meaning errors despite some correct clip-level language labels; noise produced word substitutions. Repeating identical synthetic audio does not establish population speech accuracy. Human speech, live microphone, cloud ASR, optional cleanup and stop-to-visible-text latency are **not measured yet** in this evaluation.
+
+At the same commit, `python -m pytest -q tests/test_dictation_benchmark.py` passed 10 tests of scoring logic; this is not an ASR quality or latency benchmark.
 
 ---
 
