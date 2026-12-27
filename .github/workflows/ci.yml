@@ -9,11 +9,7 @@ on:
       - '.github/workflows/ci.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'desktop/**'
-      - 'website/**'
-      - 'requirements.txt'
-      - '.github/workflows/*.yml'
+    # Required lint and windows-ci checks must run on every PR, including docs-only changes.
   schedule:
     # Full matrix + CVE audit every Monday at 08:00 UTC
     - cron: '0 8 * * 1'
